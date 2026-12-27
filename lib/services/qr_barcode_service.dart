@@ -24,7 +24,7 @@ enum LabelSizeOption {
 }
 
 class QrBarcodeService {
-  /// Sinh ảnh QR Code dạng PNG sắc nét (chỉ chứa mã cây định danh duy nhất)
+  /// Sinh ảnh QR Code dạng PNG nền trắng sắc nét kèm viền trắng chuẩn quét mã
   Future<Uint8List> generateQrPngBytes(String maCay, {double size = 600}) async {
     final painter = QrPainter(
       data: maCay,
@@ -39,8 +39,30 @@ class QrBarcodeService {
         color: Color(0xFF000000),
       ),
     );
-    final picData = await painter.toImageData(size, format: ui.ImageByteFormat.png);
-    return picData!.buffer.asUint8List();
+
+    final int pixelSize = size.toInt();
+    final double padding = size * 0.1; // Viền trắng (quiet zone) giúp máy quét dễ nhận diện
+    final double qrDrawSize = size - (padding * 2);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, size, size),
+    );
+
+    // Tô nền trắng đặc cho toàn bộ ảnh PNG (tránh lỗi nền trong suốt hiện thành màu đen)
+    final bgPaint = Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawRect(Rect.fromLTWH(0, 0, size, size), bgPaint);
+
+    canvas.save();
+    canvas.translate(padding, padding);
+    painter.paint(canvas, Size(qrDrawSize, qrDrawSize));
+    canvas.restore();
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(pixelSize, pixelSize);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
   }
 
   /// Lưu file QR PNG vào thư mục ứng dụng để chia sẻ hoặc in

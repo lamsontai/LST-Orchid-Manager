@@ -28,11 +28,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Chỉ khởi tạo QrScannerScreen khi người dùng thực sự chọn tab Quét QR (index 3)
+    // Tránh chạy camera ngầm gây giật lag và tự động nhảy trang khi đang ở tab khác
     final screens = <Widget>[
       DashboardScreen(onNavigateTab: _switchTab),
       const OrchidListScreen(),
       const SizedBox.shrink(),
-      const QrScannerScreen(),
+      _currentIndex == 3 ? const QrScannerScreen() : const SizedBox.shrink(),
       const SettingsScreen(),
     ];
 

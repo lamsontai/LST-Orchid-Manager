@@ -13,7 +13,9 @@ class QrScannerScreen extends StatefulWidget {
 }
 
 class _QrScannerScreenState extends State<QrScannerScreen> {
-  final MobileScannerController _controller = MobileScannerController();
+  final MobileScannerController _controller = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+  );
   bool _isProcessing = false;
 
   @override
@@ -24,11 +26,17 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_isProcessing) return;
+    // Bỏ qua nếu màn hình Quét QR không còn đang hiển thị trên cùng
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+
     final raw = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
     if (raw == null || raw.trim().isEmpty) return;
 
     setState(() => _isProcessing = true);
     try {
+      // Tạm dừng camera ngay lập tức để không quét lặp khi chuyển trang
+      await _controller.stop();
+
       final provider = context.read<AppProvider>();
       final found = await provider.lookupByQrCode(raw);
       if (!mounted) return;
@@ -59,8 +67,14 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         );
       }
     } finally {
-      await Future.delayed(const Duration(milliseconds: 900));
-      if (mounted) setState(() => _isProcessing = false);
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (mounted) {
+        setState(() => _isProcessing = false);
+        // Chỉ khởi động lại camera nếu vẫn đang ở tab Quét QR
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          await _controller.start();
+        }
+      }
     }
   }
 
