@@ -6,8 +6,6 @@ import '../core/constants/app_constants.dart';
 import '../core/utils/formatters.dart';
 import '../data/local/database_helper.dart';
 import '../data/models/orchid.dart';
-import '../data/models/orchid_image.dart';
-import '../data/models/care_log.dart';
 import '../data/remote/google_drive_service.dart';
 import '../data/remote/google_sheets_service.dart';
 import 'image_service.dart';
