@@ -1,6 +1,6 @@
 class AppConstants {
   static const String appName = 'LST ORCHID MANAGER';
-  static const String appVersion = 'V1.0.0';
+  static const String appVersion = 'V1.1.0';
 
   // Google Drive Structure
   static const String driveRootFolder = 'LST_ORCHID_MANAGER';
