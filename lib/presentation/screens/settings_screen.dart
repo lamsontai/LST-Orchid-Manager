@@ -193,10 +193,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: Icon(Icons.info_outline, color: AppTheme.primaryGreen),
               title: Text(AppConstants.appName),
               subtitle: Text(
-                'Phiên bản ${AppConstants.appVersion}
-'
-                'Quyền Google Drive tối thiểu: drive.file
-'
+                'Phiên bản ${AppConstants.appVersion}\n'
+                'Quyền Google Drive tối thiểu: drive.file\n'
                 'Dữ liệu lưu cục bộ (SQLite) & đồng bộ Google Sheets',
               ),
             ),
