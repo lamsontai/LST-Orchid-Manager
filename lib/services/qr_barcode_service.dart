@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:gal/gal.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -112,25 +112,27 @@ class QrBarcodeService {
     return file;
   }
 
+  static const MethodChannel _galleryChannel = MethodChannel('com.lst.orchid/gallery');
+
+  Future<void> _putFileInAndroidGallery(File file) async {
+    await _galleryChannel.invokeMethod('saveImageToGallery', {
+      'filePath': file.path,
+      'fileName': p.basename(file.path),
+      'albumName': AppConstants.galleryAlbumName,
+    });
+  }
+
   /// Lưu trực tiếp ảnh QR PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
   Future<File> saveQrToGallery(String qrData, String fileBaseName) async {
     final file = await saveQrPngToFile(qrData, fileBaseName);
-    final hasAccess = await Gal.hasAccess(toAlbum: true);
-    if (!hasAccess) {
-      await Gal.requestAccess(toAlbum: true);
-    }
-    await Gal.putImage(file.path, album: AppConstants.galleryAlbumName);
+    await _putFileInAndroidGallery(file);
     return file;
   }
 
   /// Lưu trực tiếp ảnh Barcode PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
   Future<File> saveBarcodeToGallery(String barcodeData, String fileBaseName) async {
     final file = await saveBarcodePngToFile(barcodeData, fileBaseName);
-    final hasAccess = await Gal.hasAccess(toAlbum: true);
-    if (!hasAccess) {
-      await Gal.requestAccess(toAlbum: true);
-    }
-    await Gal.putImage(file.path, album: AppConstants.galleryAlbumName);
+    await _putFileInAndroidGallery(file);
     return file;
   }
 
