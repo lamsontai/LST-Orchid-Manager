@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import '../core/constants/app_constants.dart';
+import '../core/utils/code_generator.dart';
 import '../core/utils/formatters.dart';
 import '../data/local/database_helper.dart';
 import '../data/models/orchid.dart';
@@ -92,18 +93,17 @@ class SyncService {
         }
       }
 
-      // 2. Đồng bộ bảng Orchids (Pull & Push theo version + updated_at)
+      // 2. Đồng bộ bảng Orchids theo recordId (cho phép 1 mã cây có nhiều chậu độc lập)
       final remoteOrchids = await _sheetsService.fetchOrchids(workspace.spreadsheetId);
       final localOrchidsList = await _db.getAllOrchids(includeDeleted: true);
-      final localOrchids = {for (final o in localOrchidsList) o.maCay: o};
+      final localOrchids = {for (final o in localOrchidsList) o.recordId: o};
 
-      final allOrchidCodes = <String>{...remoteOrchids.keys, ...localOrchids.keys};
-      for (final code in allOrchidCodes) {
-        final local = localOrchids[code];
-        final remoteEntry = remoteOrchids[code];
+      final allRecordIds = <String>{...remoteOrchids.keys, ...localOrchids.keys};
+      for (final recId in allRecordIds) {
+        final local = localOrchids[recId];
+        final remoteEntry = remoteOrchids[recId];
 
         if (local != null && remoteEntry == null) {
-          // Chỉ có ở máy -> Đẩy lên Sheets + lưu ảnh QR lên Drive
           await _sheetsService.upsertRow(
             spreadsheetId: workspace.spreadsheetId,
             sheetName: AppConstants.sheetOrchids,
@@ -111,16 +111,16 @@ class SyncService {
           );
           if (!local.isDeleted) {
             final qrBytes = await _qrService.generateQrPngBytes(local.qrCodeValue);
+            final safeQrName = CodeGenerator.safeFileName('${local.maCay}_${local.maChau}_QR');
             await _driveService.uploadBytes(
               parentFolderId: workspace.qrFolderId,
-              fileName: '${local.maCay}_QR.png',
+              fileName: '$safeQrName.png',
               bytes: qrBytes,
               mimeType: 'image/png',
             );
           }
           pushed++;
         } else if (local == null && remoteEntry != null) {
-          // Chỉ có trên Drive -> Kéo về SQLite
           await _db.upsertOrchid(remoteEntry.data, enqueueSync: false);
           pulled++;
         } else if (local != null && remoteEntry != null) {
@@ -132,7 +132,7 @@ class SyncService {
               (local.version == remote.version && localTime.isAfter(remoteTime))) {
             if (local.version == remote.version && localTime.isAfter(remoteTime)) {
               conflicts++;
-              conflictLogs.add({'entity': 'orchid', 'id': code, 'kept': 'local', 'archived_remote': remote.toMap()});
+              conflictLogs.add({'entity': 'orchid', 'id': recId, 'kept': 'local', 'archived_remote': remote.toMap()});
             }
             await _sheetsService.upsertRow(
               spreadsheetId: workspace.spreadsheetId,
@@ -145,7 +145,7 @@ class SyncService {
               (remote.version == local.version && remoteTime.isAfter(localTime))) {
             if (remote.version == local.version && remoteTime.isAfter(localTime)) {
               conflicts++;
-              conflictLogs.add({'entity': 'orchid', 'id': code, 'kept': 'remote', 'archived_local': local.toMap()});
+              conflictLogs.add({'entity': 'orchid', 'id': recId, 'kept': 'remote', 'archived_local': local.toMap()});
             }
             await _db.upsertOrchid(remote, enqueueSync: false);
             pulled++;
@@ -196,7 +196,6 @@ class SyncService {
               rowValues: local.toSheetRow(),
               existingRowNumber: remoteEntry.rowNumber,
             );
-            // Bảo vệ tham chiếu ảnh: chỉ xóa file trên Drive nếu không còn bản ghi nào dùng
             if (local.isDeleted && local.driveFileId != null && local.driveFileId!.isNotEmpty) {
               final refCount = await _db.countActiveReferencesToDriveFile(local.driveFileId!);
               if (refCount == 0) {
@@ -252,7 +251,7 @@ class SyncService {
         }
       }
 
-      // 5. Lưu log dự phòng nếu có xung đột để không bao giờ mất dữ liệu cũ
+      // 5. Lưu log dự phòng nếu có xung đột
       if (conflictLogs.isNotEmpty) {
         final jsonBytes = Uint8List.fromList(utf8.encode(jsonEncode(conflictLogs)));
         final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -284,20 +283,27 @@ class SyncService {
     }
   }
 
-  /// Tra cứu trực tiếp một mã cây từ Google Sheets khi máy chưa có dữ liệu offline
-  Future<Orchid?> fetchSingleOrchidFromDrive(String maCay) async {
-    if (!await hasInternet()) return null;
+  /// Tra cứu trực tiếp từ Google Sheets khi máy chưa có dữ liệu offline
+  Future<List<Orchid>> fetchOrchidsByQrFromDrive(String rawCode) async {
+    if (!await hasInternet()) return [];
     try {
       final workspace = await _driveService.ensureWorkspace();
       final remoteOrchids = await _sheetsService.fetchOrchids(workspace.spreadsheetId);
-      final found = remoteOrchids[maCay.trim().toUpperCase()];
-      if (found != null && !found.data.isDeleted) {
-        await _db.upsertOrchid(found.data, enqueueSync: false);
-        return found.data;
+      final norm = rawCode.trim().toUpperCase();
+      final matches = <Orchid>[];
+      for (final entry in remoteOrchids.values) {
+        final o = entry.data;
+        if (o.isDeleted) continue;
+        if (o.qrCodeValue.toUpperCase() == norm ||
+            o.recordId.toUpperCase() == norm ||
+            o.maCay.toUpperCase() == norm) {
+          await _db.upsertOrchid(o, enqueueSync: false);
+          matches.add(o);
+        }
       }
-      return null;
+      return matches;
     } catch (_) {
-      return null;
+      return [];
     }
   }
 }

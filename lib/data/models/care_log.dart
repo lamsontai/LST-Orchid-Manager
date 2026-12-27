@@ -1,5 +1,6 @@
 class CareLog {
   final String logId;
+  final String orchidId;
   final String maCay;
   final String ngayThucHien;
   final String loaiSuKien;
@@ -11,6 +12,7 @@ class CareLog {
 
   const CareLog({
     required this.logId,
+    required this.orchidId,
     required this.maCay,
     required this.ngayThucHien,
     required this.loaiSuKien,
@@ -23,6 +25,7 @@ class CareLog {
 
   CareLog copyWith({
     String? logId,
+    String? orchidId,
     String? maCay,
     String? ngayThucHien,
     String? loaiSuKien,
@@ -34,6 +37,7 @@ class CareLog {
   }) {
     return CareLog(
       logId: logId ?? this.logId,
+      orchidId: orchidId ?? this.orchidId,
       maCay: maCay ?? this.maCay,
       ngayThucHien: ngayThucHien ?? this.ngayThucHien,
       loaiSuKien: loaiSuKien ?? this.loaiSuKien,
@@ -48,6 +52,7 @@ class CareLog {
   Map<String, dynamic> toMap() {
     return {
       'log_id': logId,
+      'orchid_id': orchidId,
       'ma_cay': maCay,
       'ngay_thuc_hien': ngayThucHien,
       'loai_su_kien': loaiSuKien,
@@ -60,9 +65,12 @@ class CareLog {
   }
 
   factory CareLog.fromMap(Map<String, dynamic> map) {
+    final ma = (map['ma_cay'] ?? '').toString();
+    final oid = (map['orchid_id'] ?? '').toString().trim();
     return CareLog(
       logId: (map['log_id'] ?? '').toString(),
-      maCay: (map['ma_cay'] ?? '').toString(),
+      orchidId: oid.isEmpty ? ma : oid,
+      maCay: ma,
       ngayThucHien: (map['ngay_thuc_hien'] ?? '').toString(),
       loaiSuKien: (map['loai_su_kien'] ?? 'Tưới nước').toString(),
       noiDung: (map['noi_dung'] ?? '').toString(),
@@ -87,6 +95,7 @@ class CareLog {
     'updated_at',
     'version',
     'is_deleted',
+    'orchid_id',
   ];
 
   List<Object> toSheetRow() {
@@ -100,15 +109,19 @@ class CareLog {
       updatedAt,
       version,
       isDeleted ? 'TRUE' : 'FALSE',
+      orchidId,
     ];
   }
 
   factory CareLog.fromSheetRow(List<Object?> row) {
     String cell(int index) =>
         index < row.length && row[index] != null ? row[index].toString().trim() : '';
+    final ma = cell(1);
+    final oid = cell(9).isEmpty ? ma : cell(9);
     return CareLog(
       logId: cell(0),
-      maCay: cell(1),
+      orchidId: oid,
+      maCay: ma,
       ngayThucHien: cell(2),
       loaiSuKien: cell(3).isEmpty ? 'Tưới nước' : cell(3),
       noiDung: cell(4),

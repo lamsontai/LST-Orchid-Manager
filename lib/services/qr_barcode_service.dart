@@ -2,12 +2,15 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import '../core/constants/app_constants.dart';
+import '../core/utils/code_generator.dart';
 import '../core/utils/formatters.dart';
 import '../data/models/orchid.dart';
 
@@ -25,9 +28,9 @@ enum LabelSizeOption {
 
 class QrBarcodeService {
   /// Sinh ảnh QR Code dạng PNG nền trắng sắc nét kèm viền trắng chuẩn quét mã
-  Future<Uint8List> generateQrPngBytes(String maCay, {double size = 600}) async {
+  Future<Uint8List> generateQrPngBytes(String qrData, {double size = 600}) async {
     final painter = QrPainter(
-      data: maCay,
+      data: qrData,
       version: QrVersions.auto,
       gapless: true,
       eyeStyle: const QrEyeStyle(
@@ -41,16 +44,12 @@ class QrBarcodeService {
     );
 
     final int pixelSize = size.toInt();
-    final double padding = size * 0.1; // Viền trắng (quiet zone) giúp máy quét dễ nhận diện
+    final double padding = size * 0.1;
     final double qrDrawSize = size - (padding * 2);
 
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(
-      recorder,
-      Rect.fromLTWH(0, 0, size, size),
-    );
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size, size));
 
-    // Tô nền trắng đặc cho toàn bộ ảnh PNG (tránh lỗi nền trong suốt hiện thành màu đen)
     final bgPaint = Paint()..color = const Color(0xFFFFFFFF);
     canvas.drawRect(Rect.fromLTWH(0, 0, size, size), bgPaint);
 
@@ -65,43 +64,41 @@ class QrBarcodeService {
     return byteData!.buffer.asUint8List();
   }
 
-  /// Lưu file QR PNG vào thư mục ứng dụng để chia sẻ hoặc in
-  Future<File> saveQrPngToFile(String maCay) async {
-    final bytes = await generateQrPngBytes(maCay);
+  /// Tạo file QR PNG trong bộ nhớ ứng dụng
+  Future<File> saveQrPngToFile(String qrData, String fileBaseName) async {
+    final bytes = await generateQrPngBytes(qrData);
     final dir = await getApplicationDocumentsDirectory();
     final qrDir = Directory(p.join(dir.path, 'qr_codes'));
     if (!await qrDir.exists()) {
       await qrDir.create(recursive: true);
     }
-    final file = File(p.join(qrDir.path, '${maCay}_QR.png'));
+    final safeName = CodeGenerator.safeFileName(fileBaseName);
+    final file = File(p.join(qrDir.path, '${safeName}_QR.png'));
     await file.writeAsBytes(bytes, flush: true);
     return file;
   }
 
-  /// Xuất file PNG của Barcode Code 128 thông qua PDF render (hoạt động ổn định mọi thiết bị)
-  Future<File> saveBarcodePngToFile(String maCay) async {
+  /// Tạo file Barcode Code 128 PNG nền trắng
+  Future<File> saveBarcodePngToFile(String barcodeData, String fileBaseName) async {
     final doc = pw.Document();
     doc.addPage(
       pw.Page(
-        pageFormat: const PdfPageFormat(240, 110, marginAll: 12),
-        build: (ctx) => pw.Center(
-          child: pw.Column(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: maCay,
-                width: 210,
-                height: 65,
-                drawText: true,
-              ),
-            ],
+        pageFormat: const PdfPageFormat(280, 120, marginAll: 14),
+        build: (ctx) => pw.Container(
+          color: PdfColors.white,
+          alignment: pw.Alignment.center,
+          child: pw.BarcodeWidget(
+            barcode: pw.Barcode.code128(),
+            data: barcodeData,
+            width: 240,
+            height: 70,
+            drawText: true,
           ),
         ),
       ),
     );
     final pdfBytes = await doc.save();
-    final raster = await Printing.raster(pdfBytes, pages: [0], dpi: 200).first;
+    final raster = await Printing.raster(pdfBytes, pages: [0], dpi: 220).first;
     final pngBytes = await raster.toPng();
 
     final dir = await getApplicationDocumentsDirectory();
@@ -109,8 +106,31 @@ class QrBarcodeService {
     if (!await bcDir.exists()) {
       await bcDir.create(recursive: true);
     }
-    final file = File(p.join(bcDir.path, '${maCay}_BC.png'));
+    final safeName = CodeGenerator.safeFileName(fileBaseName);
+    final file = File(p.join(bcDir.path, '${safeName}_BC.png'));
     await file.writeAsBytes(pngBytes, flush: true);
+    return file;
+  }
+
+  /// Lưu trực tiếp ảnh QR PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
+  Future<File> saveQrToGallery(String qrData, String fileBaseName) async {
+    final file = await saveQrPngToFile(qrData, fileBaseName);
+    final hasAccess = await Gal.hasAccess(toAlbum: true);
+    if (!hasAccess) {
+      await Gal.requestAccess(toAlbum: true);
+    }
+    await Gal.putImage(file.path, album: AppConstants.galleryAlbumName);
+    return file;
+  }
+
+  /// Lưu trực tiếp ảnh Barcode PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
+  Future<File> saveBarcodeToGallery(String barcodeData, String fileBaseName) async {
+    final file = await saveBarcodePngToFile(barcodeData, fileBaseName);
+    final hasAccess = await Gal.hasAccess(toAlbum: true);
+    if (!hasAccess) {
+      await Gal.requestAccess(toAlbum: true);
+    }
+    await Gal.putImage(file.path, album: AppConstants.galleryAlbumName);
     return file;
   }
 
@@ -128,7 +148,6 @@ class QrBarcodeService {
       regularFont = await PdfGoogleFonts.robotoRegular();
       boldFont = await PdfGoogleFonts.robotoBold();
     } catch (_) {
-      // Nếu mất mạng khi in lần đầu -> fallback chữ không dấu để không lỗi font
       useUnicode = false;
     }
 
@@ -199,7 +218,7 @@ class QrBarcodeService {
                     pw.SizedBox(height: 3),
                     pw.BarcodeWidget(
                       barcode: pw.Barcode.code128(),
-                      data: orchid.maCay,
+                      data: orchid.qrCodeValue,
                       width: 90,
                       height: 18,
                       drawText: false,
@@ -244,7 +263,7 @@ class QrBarcodeService {
     }
 
     await Printing.layoutPdf(
-      name: 'Tem_${orchid.maCay}.pdf',
+      name: 'Tem_${CodeGenerator.safeFileName(orchid.qrCodeValue)}.pdf',
       onLayout: (_) async => doc.save(),
     );
   }

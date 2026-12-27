@@ -164,7 +164,7 @@ class _OrchidListScreenState extends State<OrchidListScreen> {
                             isGrid: true,
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => OrchidDetailScreen(maCay: orchid.maCay)),
+                              MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: orchid.recordId)),
                             ),
                           );
                         },
@@ -179,7 +179,7 @@ class _OrchidListScreenState extends State<OrchidListScreen> {
                             avatar: provider.avatarFor(orchid),
                             onTap: () => Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => OrchidDetailScreen(maCay: orchid.maCay)),
+                              MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: orchid.recordId)),
                             ),
                           );
                         },

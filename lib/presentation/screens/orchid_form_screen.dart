@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/code_generator.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/orchid.dart';
 import '../../data/models/orchid_image.dart';
@@ -29,6 +30,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _uuid = const Uuid();
 
+  late TextEditingController _prefixCtrl;
   late TextEditingController _maCayCtrl;
   late TextEditingController _tenCayCtrl;
   late TextEditingController _maChauCtrl;
@@ -42,6 +44,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
   String? _ngayNoHoa;
   String _tinhTrang = AppConstants.orchidStatuses.first;
   String _selectedImageType = AppConstants.imageCategories.first;
+  String? _selectedParentId;
 
   final List<_PendingImage> _pendingImages = [];
   bool _isSaving = false;
@@ -52,29 +55,40 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
   void initState() {
     super.initState();
     final o = widget.existingOrchid;
+    final initialPrefix = o != null
+        ? CodeGenerator.extractPrefix(o.maCay)
+        : AppConstants.defaultOrchidPrefix;
+
+    _prefixCtrl = TextEditingController(text: initialPrefix);
     _maCayCtrl = TextEditingController(text: o?.maCay ?? '');
     _tenCayCtrl = TextEditingController(text: o?.tenCay ?? '');
     _maChauCtrl = TextEditingController(text: o?.maChau ?? '');
     _nguonGocCtrl = TextEditingController(text: o?.nguonGoc ?? '');
-    _giaMuaCtrl = TextEditingController(text: o != null && o.giaMua > 0 ? o.giaMua.toStringAsFixed(0) : '');
+    _giaMuaCtrl = TextEditingController(
+      text: o != null && o.giaMua > 0 ? o.giaMua.toStringAsFixed(0) : '',
+    );
     _mauHoaCtrl = TextEditingController(text: o?.mauHoa ?? '');
     _viTriCtrl = TextEditingController(text: o?.viTri ?? '');
     _ghiChuCtrl = TextEditingController(text: o?.ghiChu ?? '');
     _ngaySoHuu = o?.ngaySoHuu ?? AppFormatters.formatDateIso(DateTime.now());
     _ngayNoHoa = o?.ngayNoHoa;
     _tinhTrang = o?.tinhTrang ?? AppConstants.orchidStatuses.first;
+    _selectedParentId = o?.parentId;
 
     if (!_isEdit) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _initCodes());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _initNewCodes());
     }
   }
 
-  Future<void> _initCodes() async {
+  Future<void> _initNewCodes() async {
     final provider = context.read<AppProvider>();
-    final nextCode = await provider.generateNextOrchidCode();
+    final usedPrefixes = CodeGenerator.extractAllPrefixes(provider.orchids.map((o) => o.maCay));
+    final startPrefix = usedPrefixes.isNotEmpty ? usedPrefixes.first : AppConstants.defaultOrchidPrefix;
+    final nextCode = await provider.generateNextOrchidCode(prefix: startPrefix);
     final nextPot = await provider.generateNextPotCode();
     if (!mounted) return;
     setState(() {
+      _prefixCtrl.text = startPrefix;
       _maCayCtrl.text = nextCode;
       if (_maChauCtrl.text.isEmpty) {
         _maChauCtrl.text = nextPot;
@@ -82,8 +96,26 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     });
   }
 
+  Future<void> _regenerateCodeForPrefix(String rawPrefix) async {
+    final norm = CodeGenerator.normalizePrefix(rawPrefix);
+    final provider = context.read<AppProvider>();
+    final nextCode = await provider.generateNextOrchidCode(prefix: norm);
+    if (!mounted) return;
+    setState(() {
+      _maCayCtrl.text = nextCode;
+    });
+  }
+
+  Future<void> _regeneratePotCode() async {
+    final provider = context.read<AppProvider>();
+    final nextPot = await provider.generateNextPotCode();
+    if (!mounted) return;
+    setState(() => _maChauCtrl.text = nextPot);
+  }
+
   @override
   void dispose() {
+    _prefixCtrl.dispose();
     _maCayCtrl.dispose();
     _tenCayCtrl.dispose();
     _maChauCtrl.dispose();
@@ -119,6 +151,203 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     }
   }
 
+  /// Mở danh sách mã cây đã có để dùng lại khi thêm chậu cùng loại cây
+  Future<void> _showExistingCodePicker() async {
+    final provider = context.read<AppProvider>();
+    final codes = provider.existingOrchidCodes;
+    if (codes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chưa có mã cây nào trong hệ thống để chọn lại.')),
+      );
+      return;
+    }
+
+    String query = '';
+    final selectedCode = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered = codes.where((c) {
+            if (query.isEmpty) return true;
+            final sample = provider.findFirstByCode(c);
+            final q = query.toLowerCase();
+            return c.toLowerCase().contains(q) ||
+                (sample?.tenCay.toLowerCase().contains(q) ?? false);
+          }).toList();
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 14,
+                right: 14,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 14,
+              ),
+              child: SizedBox(
+                height: 420,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Chọn mã cây đã có (thêm chậu cùng loại)',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      decoration: const InputDecoration(
+                        hintText: 'Tìm theo mã cây hoặc tên giống...',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) => setModalState(() => query = v.trim()),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, idx) {
+                          final code = filtered[idx];
+                          final sample = provider.findFirstByCode(code);
+                          final potCount = provider.potsWithSameCode(code).length;
+                          return ListTile(
+                            leading: const CircleAvatar(
+                              backgroundColor: AppTheme.lightGreenSurface,
+                              child: Icon(Icons.qr_code_2, color: AppTheme.primaryGreen, size: 20),
+                            ),
+                            title: Text(code, style: const TextStyle(fontWeight: FontWeight.bold)),
+                            subtitle: Text(
+                              '${sample?.tenCay ?? ""} • Hiện có $potCount chậu',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () => Navigator.pop(ctx, code),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (selectedCode != null && mounted) {
+      final sample = provider.findFirstByCode(selectedCode);
+      final nextPot = await provider.generateNextPotCode();
+      if (!mounted) return;
+      setState(() {
+        _prefixCtrl.text = CodeGenerator.extractPrefix(selectedCode);
+        _maCayCtrl.text = selectedCode;
+        _maChauCtrl.text = nextPot;
+        if (sample != null) {
+          if (_tenCayCtrl.text.trim().isEmpty) _tenCayCtrl.text = sample.tenCay;
+          if (_mauHoaCtrl.text.trim().isEmpty) _mauHoaCtrl.text = sample.mauHoa;
+        }
+      });
+    }
+  }
+
+  /// Mở hộp thoại chọn Cây mẹ (mối quan hệ cha - con)
+  Future<void> _showParentPicker() async {
+    final provider = context.read<AppProvider>();
+    final selfId = widget.existingOrchid?.recordId;
+    final candidates = provider.orchids.where((o) => o.recordId != selfId).toList();
+
+    if (candidates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chưa có cây lan khác trong hệ thống để chọn làm cây mẹ.')),
+      );
+      return;
+    }
+
+    String query = '';
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered = candidates.where((o) {
+            if (query.isEmpty) return true;
+            final q = query.toLowerCase();
+            return o.maCay.toLowerCase().contains(q) ||
+                o.tenCay.toLowerCase().contains(q) ||
+                o.maChau.toLowerCase().contains(q);
+          }).toList();
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 14,
+                right: 14,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 14,
+              ),
+              child: SizedBox(
+                height: 440,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Chọn cây mẹ (Cây này là con của)',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, '__CLEAR__'),
+                          child: const Text('Bỏ chọn'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      decoration: const InputDecoration(
+                        hintText: 'Tìm theo mã cây, tên giống, mã chậu...',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) => setModalState(() => query = v.trim()),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, idx) {
+                          final item = filtered[idx];
+                          final isSelected = item.recordId == _selectedParentId;
+                          return ListTile(
+                            leading: Icon(
+                              isSelected ? Icons.check_circle : Icons.account_tree_outlined,
+                              color: isSelected ? AppTheme.primaryGreen : AppTheme.textMuted,
+                            ),
+                            title: Text('${item.maCay} • Chậu ${item.maChau}',
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text(item.tenCay, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            onTap: () => Navigator.pop(ctx, item.recordId),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (chosen != null && mounted) {
+      setState(() {
+        _selectedParentId = chosen == '__CLEAR__' ? null : chosen;
+      });
+    }
+  }
+
   Future<void> _captureImage() async {
     final provider = context.read<AppProvider>();
     final code = _maCayCtrl.text.trim().isEmpty ? 'TEMP' : _maCayCtrl.text.trim();
@@ -148,6 +377,28 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
       final provider = context.read<AppProvider>();
       final now = AppFormatters.nowUtcIso();
       final maCay = _maCayCtrl.text.trim().toUpperCase();
+      final maChau = _maChauCtrl.text.trim().toUpperCase();
+
+      // Kiểm tra duy nhất cặp (Mã cây, Mã chậu)
+      final isDup = await provider.isDuplicateCodeAndPot(
+        maCay,
+        maChau,
+        excludeRecordId: widget.existingOrchid?.recordId,
+      );
+      if (isDup) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Cặp $maCay và chậu $maChau đã tồn tại! Vui lòng đổi Mã chậu khác.'),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+
+      final recordId = widget.existingOrchid?.recordId ?? _uuid.v4();
+      final qrValue = widget.existingOrchid?.qrCodeValue ?? CodeGenerator.buildUniqueQrValue(maCay, maChau);
 
       final newImages = <OrchidImage>[];
       for (int i = 0; i < _pendingImages.length; i++) {
@@ -155,6 +406,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         newImages.add(
           OrchidImage(
             imageId: _uuid.v4(),
+            orchidId: recordId,
             maCay: maCay,
             loaiAnh: item.loaiAnh,
             isAvatar: !_isEdit && i == 0,
@@ -166,9 +418,10 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
       }
 
       final orchid = Orchid(
+        recordId: recordId,
         maCay: maCay,
         tenCay: _tenCayCtrl.text.trim(),
-        maChau: _maChauCtrl.text.trim(),
+        maChau: maChau,
         avatarImageId: widget.existingOrchid?.avatarImageId ??
             (newImages.isNotEmpty ? newImages.first.imageId : null),
         ngaySoHuu: _ngaySoHuu,
@@ -179,7 +432,8 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         viTri: _viTriCtrl.text.trim(),
         tinhTrang: _tinhTrang,
         ghiChu: _ghiChuCtrl.text.trim(),
-        qrCodeValue: widget.existingOrchid?.qrCodeValue ?? maCay,
+        qrCodeValue: qrValue,
+        parentId: _selectedParentId,
         createdAt: widget.existingOrchid?.createdAt ?? now,
         updatedAt: now,
         version: widget.existingOrchid?.version ?? 1,
@@ -189,7 +443,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(_isEdit ? 'Đã cập nhật cây $maCay' : 'Đã thêm cây lan mới $maCay'),
+          content: Text(_isEdit ? 'Đã cập nhật $maCay ($maChau)' : 'Đã thêm $maCay ($maChau)'),
           backgroundColor: AppTheme.primaryGreen,
         ),
       );
@@ -199,8 +453,55 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     }
   }
 
+  /// Widget Autocomplete tái sử dụng cho Tên giống lan & Màu hoa (gợi ý từ dữ liệu đã có hoặc nhập mới)
+  Widget _buildAutocompleteField({
+    required TextEditingController controller,
+    required List<String> suggestions,
+    required String label,
+    String? hint,
+    String? Function(String?)? validator,
+  }) {
+    return Autocomplete<String>(
+      initialValue: TextEditingValue(text: controller.text),
+      optionsBuilder: (textEditingValue) {
+        final q = textEditingValue.text.trim().toLowerCase();
+        if (suggestions.isEmpty) return const Iterable<String>.empty();
+        if (q.isEmpty) return suggestions;
+        return suggestions.where((opt) => opt.toLowerCase().contains(q));
+      },
+      onSelected: (selected) {
+        controller.text = selected;
+      },
+      fieldViewBuilder: (ctx, textCtrl, focusNode, onFieldSubmitted) {
+        if (textCtrl.text != controller.text) {
+          textCtrl.value = TextEditingValue(
+            text: controller.text,
+            selection: TextSelection.collapsed(offset: controller.text.length),
+          );
+        }
+        return TextFormField(
+          controller: textCtrl,
+          focusNode: focusNode,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            suffixIcon: suggestions.isNotEmpty
+                ? const Icon(Icons.arrow_drop_down, color: AppTheme.textMuted)
+                : null,
+          ),
+          onChanged: (v) => controller.text = v,
+          validator: validator,
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<AppProvider>();
+    final prefixList = provider.prefixSuggestions;
+    final parentOrchid = provider.findOrchidById(_selectedParentId);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(_isEdit ? 'Chỉnh sửa ${widget.existingOrchid!.maCay}' : 'Thêm cây lan mới'),
@@ -210,51 +511,162 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(14),
           children: [
-            // Mã cây (bất biến) & Mã chậu
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _maCayCtrl,
-                    readOnly: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Mã cây (Tự động)',
-                      prefixIcon: Icon(Icons.qr_code_2),
+            // Khu vực Mã cây (Tiền tố 3 ký tự gợi ý + Mã cây tự tăng hoặc dùng lại + Mã chậu)
+            Card(
+              color: AppTheme.lightGreenSurface.withOpacity(0.55),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Định danh cây & chậu (Cặp Mã cây + Mã chậu là duy nhất)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: AppTheme.primaryGreen),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _maChauCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Mã chậu *',
-                      suffixIcon: IconButton(
-                        tooltip: 'Tạo mã chậu tự động',
-                        icon: const Icon(Icons.autorenew, color: AppTheme.primaryGreen),
-                        onPressed: () async {
-                          final pot = await context.read<AppProvider>().generateNextPotCode();
-                          if (mounted) setState(() => _maChauCtrl.text = pot);
+                    const SizedBox(height: 10),
+                    if (!_isEdit) ...[
+                      Autocomplete<String>(
+                        initialValue: TextEditingValue(text: _prefixCtrl.text),
+                        optionsBuilder: (val) {
+                          final q = val.text.trim().toUpperCase();
+                          if (q.isEmpty) return prefixList;
+                          return prefixList.where((p) {
+                            final hint = (AppConstants.defaultPrefixHints[p] ?? '').toUpperCase();
+                            return p.contains(q) || hint.contains(q);
+                          });
+                        },
+                        displayStringForOption: (opt) => opt,
+                        optionsViewBuilder: (ctx, onSelected, options) {
+                          return Align(
+                            alignment: Alignment.topLeft,
+                            child: Material(
+                              elevation: 4,
+                              borderRadius: BorderRadius.circular(10),
+                              child: SizedBox(
+                                width: MediaQuery.of(ctx).size.width - 56,
+                                child: ListView.builder(
+                                  padding: EdgeInsets.zero,
+                                  shrinkWrap: true,
+                                  itemCount: options.length,
+                                  itemBuilder: (_, idx) {
+                                    final opt = options.elementAt(idx);
+                                    final hint = AppConstants.defaultPrefixHints[opt];
+                                    return ListTile(
+                                      dense: true,
+                                      title: Text(
+                                        hint != null ? '$opt — $hint' : opt,
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                      ),
+                                      onTap: () => onSelected(opt),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                        onSelected: (selected) {
+                          _prefixCtrl.text = selected;
+                          _regenerateCodeForPrefix(selected);
+                        },
+                        fieldViewBuilder: (ctx, textCtrl, focusNode, onFieldSubmitted) {
+                          if (textCtrl.text != _prefixCtrl.text) {
+                            textCtrl.value = TextEditingValue(
+                              text: _prefixCtrl.text,
+                              selection: TextSelection.collapsed(offset: _prefixCtrl.text.length),
+                            );
+                          }
+                          return TextFormField(
+                            controller: textCtrl,
+                            focusNode: focusNode,
+                            textCapitalization: TextCapitalization.characters,
+                            maxLength: 3,
+                            decoration: const InputDecoration(
+                              labelText: 'Tiền tố mã giống (3 ký tự: HDP, DRO...)',
+                              hintText: 'Nhập 3 ký tự hoặc chọn gợi ý',
+                              counterText: '',
+                              prefixIcon: Icon(Icons.tag, color: AppTheme.primaryGreen),
+                            ),
+                            onChanged: (v) {
+                              final upper = v.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+                              _prefixCtrl.text = upper;
+                              if (upper.isNotEmpty) {
+                                _regenerateCodeForPrefix(upper);
+                              }
+                            },
+                          );
                         },
                       ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 6,
+                          child: TextFormField(
+                            controller: _maCayCtrl,
+                            readOnly: _isEdit,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: InputDecoration(
+                              labelText: 'Mã cây *',
+                              prefixIcon: const Icon(Icons.qr_code_2),
+                              suffixIcon: _isEdit
+                                  ? null
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Chọn lại mã cây đã có',
+                                          icon: const Icon(Icons.list_alt, color: AppTheme.primaryGreen, size: 20),
+                                          onPressed: _showExistingCodePicker,
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Tạo số tiếp theo',
+                                          icon: const Icon(Icons.autorenew, color: AppTheme.primaryGreen, size: 20),
+                                          onPressed: () => _regenerateCodeForPrefix(_prefixCtrl.text),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Nhập mã cây' : null,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 4,
+                          child: TextFormField(
+                            controller: _maChauCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: InputDecoration(
+                              labelText: 'Mã chậu *',
+                              suffixIcon: IconButton(
+                                tooltip: 'Tạo mã chậu tiếp theo',
+                                icon: const Icon(Icons.autorenew, color: AppTheme.primaryGreen, size: 20),
+                                onPressed: _regeneratePotCode,
+                              ),
+                            ),
+                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Nhập mã chậu' : null,
+                          ),
+                        ),
+                      ],
                     ),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Nhập mã chậu' : null,
-                  ),
+                  ],
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            TextFormField(
-              controller: _tenCayCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Tên giống lan *',
-                hintText: 'VD: Giả Hạc 5 cánh trắng Phú Thọ',
               ),
-              validator: (v) => (v == null || v.trim().isEmpty) ? 'Vui lòng nhập tên cây lan' : null,
             ),
             const SizedBox(height: 12),
 
+            // Tên giống lan (Autocomplete gợi ý hoặc nhập mới)
+            _buildAutocompleteField(
+              controller: _tenCayCtrl,
+              suggestions: provider.existingVarieties,
+              label: 'Tên giống lan *',
+              hint: 'Chọn từ giống đã có hoặc nhập giống mới',
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Vui lòng nhập tên giống lan' : null,
+            ),
+            const SizedBox(height: 12),
+
+            // Tình trạng & Màu hoa (Màu hoa có Autocomplete gợi ý hoặc nhập mới)
             Row(
               children: [
                 Expanded(
@@ -272,12 +684,44 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: TextFormField(
+                  child: _buildAutocompleteField(
                     controller: _mauHoaCtrl,
-                    decoration: const InputDecoration(labelText: 'Màu hoa', hintText: 'Trắng, Tím, Vàng...'),
+                    suggestions: provider.existingFlowerColors,
+                    label: 'Màu hoa',
+                    hint: 'Trắng, Tím, Vàng...',
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+
+            // Mối quan hệ: Cây này là con của cây nào (nếu có)
+            InkWell(
+              onTap: _showParentPicker,
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Mối quan hệ (Cây mẹ / Cây gốc nếu có)',
+                  prefixIcon: const Icon(Icons.account_tree_outlined, color: AppTheme.primaryGreen),
+                  suffixIcon: _selectedParentId != null
+                      ? IconButton(
+                          tooltip: 'Bỏ chọn cây mẹ',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() => _selectedParentId = null),
+                        )
+                      : const Icon(Icons.chevron_right),
+                ),
+                child: Text(
+                  parentOrchid != null
+                      ? '${parentOrchid.maCay} (${parentOrchid.maChau}) - ${parentOrchid.tenCay}'
+                      : 'Không có (Cây gốc độc lập)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: parentOrchid != null ? AppTheme.textDark : AppTheme.textMuted,
+                    fontWeight: parentOrchid != null ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+              ),
             ),
             const SizedBox(height: 12),
 

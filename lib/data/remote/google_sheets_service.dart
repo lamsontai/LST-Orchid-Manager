@@ -18,7 +18,7 @@ class GoogleSheetsService {
     return sheets.SheetsApi(client);
   }
 
-  /// Đảm bảo 4 trang tính chuẩn và dòng tiêu đề luôn tồn tại
+  /// Đảm bảo 4 trang tính chuẩn và dòng tiêu đề luôn đầy đủ cột (tự động mở rộng cột mới khi nâng cấp)
   Future<void> ensureSchema(String spreadsheetId) async {
     final api = await _getSheetsApi();
     final spreadsheet = await api.spreadsheets.get(spreadsheetId);
@@ -67,7 +67,8 @@ class GoogleSheetsService {
   ) async {
     final range = '$sheetName!A1:Z1';
     final res = await api.spreadsheets.values.get(spreadsheetId, range);
-    if (res.values == null || res.values!.isEmpty) {
+    final existingRow = (res.values != null && res.values!.isNotEmpty) ? res.values!.first : [];
+    if (existingRow.length < headers.length) {
       await api.spreadsheets.values.update(
         sheets.ValueRange(values: [headers]),
         spreadsheetId,
@@ -79,21 +80,21 @@ class GoogleSheetsService {
 
   Future<Map<String, IndexedSheetRow<Orchid>>> fetchOrchids(String spreadsheetId) async {
     final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetOrchids}!A2:Q');
+    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetOrchids}!A2:S');
     final map = <String, IndexedSheetRow<Orchid>>{};
     final rows = res.values ?? [];
     for (int i = 0; i < rows.length; i++) {
       final row = rows[i];
       if (row.isEmpty || row[0].toString().trim().isEmpty) continue;
       final orchid = Orchid.fromSheetRow(row);
-      map[orchid.maCay] = IndexedSheetRow(rowNumber: i + 2, data: orchid);
+      map[orchid.recordId] = IndexedSheetRow(rowNumber: i + 2, data: orchid);
     }
     return map;
   }
 
   Future<Map<String, IndexedSheetRow<OrchidImage>>> fetchImages(String spreadsheetId) async {
     final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetImages}!A2:I');
+    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetImages}!A2:J');
     final map = <String, IndexedSheetRow<OrchidImage>>{};
     final rows = res.values ?? [];
     for (int i = 0; i < rows.length; i++) {
@@ -107,7 +108,7 @@ class GoogleSheetsService {
 
   Future<Map<String, IndexedSheetRow<CareLog>>> fetchCareLogs(String spreadsheetId) async {
     final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetCareLogs}!A2:I');
+    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetCareLogs}!A2:J');
     final map = <String, IndexedSheetRow<CareLog>>{};
     final rows = res.values ?? [];
     for (int i = 0; i < rows.length; i++) {

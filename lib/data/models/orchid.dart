@@ -1,4 +1,5 @@
 class Orchid {
+  final String recordId;
   final String maCay;
   final String tenCay;
   final String maChau;
@@ -12,12 +13,14 @@ class Orchid {
   final String tinhTrang;
   final String ghiChu;
   final String qrCodeValue;
+  final String? parentId;
   final String createdAt;
   final String updatedAt;
   final int version;
   final bool isDeleted;
 
   const Orchid({
+    required this.recordId,
     required this.maCay,
     required this.tenCay,
     required this.maChau,
@@ -31,13 +34,17 @@ class Orchid {
     this.tinhTrang = 'Đang phát triển',
     this.ghiChu = '',
     required this.qrCodeValue,
+    this.parentId,
     required this.createdAt,
     required this.updatedAt,
     this.version = 1,
     this.isDeleted = false,
   });
 
+  String get displayCodeAndPot => '$maCay • $maChau';
+
   Orchid copyWith({
+    String? recordId,
     String? maCay,
     String? tenCay,
     String? maChau,
@@ -52,12 +59,15 @@ class Orchid {
     String? tinhTrang,
     String? ghiChu,
     String? qrCodeValue,
+    String? parentId,
+    bool clearParent = false,
     String? createdAt,
     String? updatedAt,
     int? version,
     bool? isDeleted,
   }) {
     return Orchid(
+      recordId: recordId ?? this.recordId,
       maCay: maCay ?? this.maCay,
       tenCay: tenCay ?? this.tenCay,
       maChau: maChau ?? this.maChau,
@@ -71,6 +81,7 @@ class Orchid {
       tinhTrang: tinhTrang ?? this.tinhTrang,
       ghiChu: ghiChu ?? this.ghiChu,
       qrCodeValue: qrCodeValue ?? this.qrCodeValue,
+      parentId: clearParent ? null : (parentId ?? this.parentId),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       version: version ?? this.version,
@@ -80,6 +91,7 @@ class Orchid {
 
   Map<String, dynamic> toMap() {
     return {
+      'record_id': recordId,
       'ma_cay': maCay,
       'ten_cay': tenCay,
       'ma_chau': maChau,
@@ -93,6 +105,7 @@ class Orchid {
       'tinh_trang': tinhTrang,
       'ghi_chu': ghiChu,
       'qr_code_value': qrCodeValue,
+      'parent_id': parentId,
       'created_at': createdAt,
       'updated_at': updatedAt,
       'version': version,
@@ -101,8 +114,12 @@ class Orchid {
   }
 
   factory Orchid.fromMap(Map<String, dynamic> map) {
+    final ma = (map['ma_cay'] ?? '').toString();
+    final recId = (map['record_id'] ?? '').toString().trim();
+    final parent = map['parent_id']?.toString().trim();
     return Orchid(
-      maCay: (map['ma_cay'] ?? '').toString(),
+      recordId: recId.isEmpty ? ma : recId,
+      maCay: ma,
       tenCay: (map['ten_cay'] ?? '').toString(),
       maChau: (map['ma_chau'] ?? '').toString(),
       avatarImageId: map['avatar_image_id']?.toString(),
@@ -116,7 +133,8 @@ class Orchid {
       viTri: (map['vi_tri'] ?? '').toString(),
       tinhTrang: (map['tinh_trang'] ?? 'Đang phát triển').toString(),
       ghiChu: (map['ghi_chu'] ?? '').toString(),
-      qrCodeValue: (map['qr_code_value'] ?? map['ma_cay'] ?? '').toString(),
+      qrCodeValue: (map['qr_code_value'] ?? ma).toString(),
+      parentId: (parent == null || parent.isEmpty) ? null : parent,
       createdAt: (map['created_at'] ?? '').toString(),
       updatedAt: (map['updated_at'] ?? '').toString(),
       version: (map['version'] is int)
@@ -128,6 +146,7 @@ class Orchid {
     );
   }
 
+  // 19 cột (giữ nguyên 17 cột V1.2 ở đầu để tương thích ngược tuyệt đối với Google Sheets cũ)
   static const List<String> sheetHeaders = [
     'ma_cay',
     'ten_cay',
@@ -146,6 +165,8 @@ class Orchid {
     'updated_at',
     'version',
     'is_deleted',
+    'record_id',
+    'parent_id',
   ];
 
   List<Object> toSheetRow() {
@@ -167,6 +188,8 @@ class Orchid {
       updatedAt,
       version,
       isDeleted ? 'TRUE' : 'FALSE',
+      recordId,
+      parentId ?? '',
     ];
   }
 
@@ -174,7 +197,10 @@ class Orchid {
     String cell(int index) =>
         index < row.length && row[index] != null ? row[index].toString().trim() : '';
     final ma = cell(0);
+    final recId = cell(17).isEmpty ? ma : cell(17);
+    final parent = cell(18);
     return Orchid(
+      recordId: recId,
       maCay: ma,
       tenCay: cell(1),
       maChau: cell(2),
@@ -192,6 +218,7 @@ class Orchid {
       updatedAt: cell(14),
       version: int.tryParse(cell(15)) ?? 1,
       isDeleted: cell(16).toUpperCase() == 'TRUE',
+      parentId: parent.isEmpty ? null : parent,
     );
   }
 }

@@ -18,6 +18,7 @@ class BackupService {
     final orchids = await _db.getAllOrchids();
     final images = await _db.getAllImages();
     final careLogs = await _db.getAllCareLogs();
+    final orchidById = {for (final o in orchids) o.recordId: o};
 
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet();
@@ -30,6 +31,7 @@ class BackupService {
       TextCellValue('MaCay'),
       TextCellValue('TenCay'),
       TextCellValue('MaChau'),
+      TextCellValue('CayMe'),
       TextCellValue('NgaySoHuu'),
       TextCellValue('NguonGoc'),
       TextCellValue('GiaMua'),
@@ -43,11 +45,14 @@ class BackupService {
     ]);
 
     for (final o in orchids) {
-      final imgCount = images.where((i) => i.maCay == o.maCay).length;
+      final imgCount = images.where((i) => i.orchidId == o.recordId).length;
+      final parent = o.parentId != null ? orchidById[o.parentId] : null;
+      final parentLabel = parent != null ? '${parent.maCay} (${parent.maChau}) - ${parent.tenCay}' : '';
       orchidSheet.appendRow([
         TextCellValue(o.maCay),
         TextCellValue(o.tenCay),
         TextCellValue(o.maChau),
+        TextCellValue(parentLabel),
         TextCellValue(o.ngaySoHuu ?? ''),
         TextCellValue(o.nguonGoc),
         DoubleCellValue(o.giaMua),
@@ -64,13 +69,16 @@ class BackupService {
     final careSheet = excel['Lich_Su_Cham_Soc'];
     careSheet.appendRow([
       TextCellValue('MaCay'),
+      TextCellValue('MaChau'),
       TextCellValue('NgayThucHien'),
       TextCellValue('LoaiSuKien'),
       TextCellValue('NoiDung'),
     ]);
     for (final log in careLogs) {
+      final plant = orchidById[log.orchidId];
       careSheet.appendRow([
         TextCellValue(log.maCay),
+        TextCellValue(plant?.maChau ?? ''),
         TextCellValue(log.ngayThucHien),
         TextCellValue(log.loaiSuKien),
         TextCellValue(log.noiDung),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/models/orchid.dart';
 import '../../providers/app_provider.dart';
 import 'orchid_detail_screen.dart';
 
@@ -26,7 +27,6 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_isProcessing) return;
-    // Bỏ qua nếu màn hình Quét QR không còn đang hiển thị trên cùng
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
 
     final raw = capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
@@ -34,18 +34,50 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
 
     setState(() => _isProcessing = true);
     try {
-      // Tạm dừng camera ngay lập tức để không quét lặp khi chuyển trang
       await _controller.stop();
 
       final provider = context.read<AppProvider>();
-      final found = await provider.lookupByQrCode(raw);
+      final matches = await provider.lookupByQrCode(raw);
       if (!mounted) return;
 
-      if (found != null) {
+      if (matches.length == 1) {
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => OrchidDetailScreen(maCay: found.maCay)),
+          MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: matches.first.recordId)),
         );
+      } else if (matches.length > 1) {
+        // Nếu quét mã cũ chỉ có Mã cây và trùng nhiều chậu -> cho người dùng chọn đúng chậu
+        final chosen = await showDialog<Orchid>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Chọn chậu thuộc mã $raw'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: matches.length,
+                itemBuilder: (_, idx) {
+                  final item = matches[idx];
+                  return ListTile(
+                    leading: const Icon(Icons.yard_outlined, color: AppTheme.primaryGreen),
+                    title: Text('Chậu ${item.maChau} — ${item.tenCay}'),
+                    subtitle: Text(item.viTri.isEmpty ? item.tinhTrang : '${item.tinhTrang} • ${item.viTri}'),
+                    onTap: () => Navigator.pop(ctx, item),
+                  );
+                },
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Đóng')),
+            ],
+          ),
+        );
+        if (chosen != null && mounted) {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: chosen.recordId)),
+          );
+        }
       } else {
         final hasNet = await provider.syncService.hasInternet();
         if (!mounted) return;
@@ -70,7 +102,6 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       await Future.delayed(const Duration(milliseconds: 500));
       if (mounted) {
         setState(() => _isProcessing = false);
-        // Chỉ khởi động lại camera nếu vẫn đang ở tab Quét QR
         if (ModalRoute.of(context)?.isCurrent == true) {
           await _controller.start();
         }
@@ -120,7 +151,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               child: Text(
                 _isProcessing
                     ? 'Đang tra cứu hồ sơ cây lan...'
-                    : 'Đưa mã QR hoặc mã vạch (VD: ORC-000001) vào giữa khung để xem hồ sơ cây.',
+                    : 'Đưa mã QR hoặc mã vạch vào giữa khung để xem hồ sơ cây.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 13),
               ),

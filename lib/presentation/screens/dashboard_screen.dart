@@ -238,7 +238,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   avatar: provider.avatarFor(orchid),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => OrchidDetailScreen(maCay: orchid.maCay)),
+                    MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: orchid.recordId)),
                   ),
                 ),
               ),

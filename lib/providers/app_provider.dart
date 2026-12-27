@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:uuid/uuid.dart';
+import '../core/constants/app_constants.dart';
 import '../core/utils/code_generator.dart';
 import '../core/utils/formatters.dart';
 import '../data/local/database_helper.dart';
@@ -29,7 +30,7 @@ class AppProvider extends ChangeNotifier {
   final Uuid _uuid = const Uuid();
 
   List<Orchid> _orchids = [];
-  Map<String, List<OrchidImage>> _imagesByOrchid = {};
+  Map<String, List<OrchidImage>> _imagesByOrchidId = {};
   bool _isLoading = false;
   bool _isSyncing = false;
   String? _lastSyncAt;
@@ -56,17 +57,88 @@ class AppProvider extends ChangeNotifier {
   int get totalOrchids => _orchids.length;
   int get totalVarieties =>
       _orchids.map((o) => o.tenCay.trim().toLowerCase()).where((s) => s.isNotEmpty).toSet().length;
-  int get totalPots =>
-      _orchids.map((o) => o.maChau.trim().toUpperCase()).where((s) => s.isNotEmpty).toSet().length;
+  int get totalPots => _orchids
+      .map((o) => '${o.maCay.trim().toUpperCase()}|${o.maChau.trim().toUpperCase()}')
+      .toSet()
+      .length;
   int get floweringCount => _orchids.where((o) => o.tinhTrang == 'Đang có hoa').length;
   int get growingCount => _orchids.where((o) => o.tinhTrang == 'Đang phát triển').length;
   int get withoutImageCount =>
-      _orchids.where((o) => (_imagesByOrchid[o.maCay] ?? []).isEmpty).length;
+      _orchids.where((o) => (_imagesByOrchidId[o.recordId] ?? []).isEmpty).length;
 
-  List<OrchidImage> imagesFor(String maCay) => _imagesByOrchid[maCay] ?? [];
+  // ================= GỢI Ý TỰ ĐỘNG (AUTOCOMPLETE) =================
+
+  /// Danh sách tiền tố 3 ký tự đã dùng + các tiền tố gợi ý mặc định
+  List<String> get prefixSuggestions {
+    final used = CodeGenerator.extractAllPrefixes(_orchids.map((o) => o.maCay));
+    final merged = <String>{...used, ...AppConstants.defaultPrefixHints.keys};
+    return merged.toList()..sort();
+  }
+
+  /// Danh sách các mã cây duy nhất đã tồn tại (để chọn dùng lại khi thêm chậu cùng loại)
+  List<String> get existingOrchidCodes {
+    final set = _orchids.map((o) => o.maCay.trim().toUpperCase()).where((e) => e.isNotEmpty).toSet();
+    final list = set.toList()..sort();
+    return list;
+  }
+
+  /// Danh sách tên giống lan duy nhất đã có trong hệ thống
+  List<String> get existingVarieties {
+    final map = <String, String>{};
+    for (final o in _orchids) {
+      final t = o.tenCay.trim();
+      if (t.isNotEmpty) {
+        map.putIfAbsent(t.toLowerCase(), () => t);
+      }
+    }
+    final list = map.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return list;
+  }
+
+  /// Danh sách màu hoa duy nhất đã có trong hệ thống
+  List<String> get existingFlowerColors {
+    final map = <String, String>{};
+    for (final o in _orchids) {
+      final c = o.mauHoa.trim();
+      if (c.isNotEmpty) {
+        map.putIfAbsent(c.toLowerCase(), () => c);
+      }
+    }
+    final list = map.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return list;
+  }
+
+  Orchid? findOrchidById(String? recordId) {
+    if (recordId == null || recordId.isEmpty) return null;
+    for (final o in _orchids) {
+      if (o.recordId == recordId) return o;
+    }
+    return null;
+  }
+
+  Orchid? findFirstByCode(String maCay) {
+    final norm = maCay.trim().toUpperCase();
+    for (final o in _orchids) {
+      if (o.maCay.trim().toUpperCase() == norm) return o;
+    }
+    return null;
+  }
+
+  List<Orchid> childrenOf(String parentRecordId) {
+    return _orchids.where((o) => o.parentId == parentRecordId).toList();
+  }
+
+  List<Orchid> potsWithSameCode(String maCay, {String? excludeRecordId}) {
+    final norm = maCay.trim().toUpperCase();
+    return _orchids
+        .where((o) => o.maCay.trim().toUpperCase() == norm && o.recordId != excludeRecordId)
+        .toList();
+  }
+
+  List<OrchidImage> imagesFor(String recordId) => _imagesByOrchidId[recordId] ?? [];
 
   OrchidImage? avatarFor(Orchid orchid) {
-    final imgs = _imagesByOrchid[orchid.maCay] ?? [];
+    final imgs = _imagesByOrchidId[orchid.recordId] ?? [];
     if (imgs.isEmpty) return null;
     if (orchid.avatarImageId != null) {
       for (final img in imgs) {
@@ -96,22 +168,31 @@ class AppProvider extends ChangeNotifier {
     final allImages = await db.getAllImages();
     final map = <String, List<OrchidImage>>{};
     for (final img in allImages) {
-      map.putIfAbsent(img.maCay, () => []).add(img);
+      map.putIfAbsent(img.orchidId, () => []).add(img);
     }
-    _imagesByOrchid = map;
+    _imagesByOrchidId = map;
     _lastSyncAt = await db.getMetadata('last_sync_at');
     _pendingSyncCount = await db.getPendingSyncCount();
     notifyListeners();
   }
 
-  Future<String> generateNextOrchidCode() async {
+  /// Sinh mã cây tiếp theo theo đúng tiền tố 3 ký tự (VD: HDP-000002, DRO-000002)
+  Future<String> generateNextOrchidCode({String prefix = AppConstants.defaultOrchidPrefix}) async {
     final all = await db.getAllOrchids(includeDeleted: true);
-    return CodeGenerator.generateNextOrchidCode(all.map((o) => o.maCay));
+    return CodeGenerator.generateNextOrchidCode(all.map((o) => o.maCay), prefix: prefix);
   }
 
-  Future<String> generateNextPotCode() async {
+  /// Sinh mã chậu tiếp theo (tính trên toàn bộ hoặc riêng mã cây đều đảm bảo duy nhất)
+  Future<String> generateNextPotCode({String? forMaCay}) async {
     final all = await db.getAllOrchids(includeDeleted: true);
-    return CodeGenerator.generateNextPotCode(all.map((o) => o.maChau));
+    final codes = (forMaCay != null && forMaCay.trim().isNotEmpty)
+        ? all.where((o) => o.maCay.toUpperCase() == forMaCay.trim().toUpperCase()).map((o) => o.maChau)
+        : all.map((o) => o.maChau);
+    return CodeGenerator.generateNextPotCode(codes);
+  }
+
+  Future<bool> isDuplicateCodeAndPot(String maCay, String maChau, {String? excludeRecordId}) {
+    return db.existsOrchidPotPair(maCay, maChau, excludeRecordId: excludeRecordId);
   }
 
   Future<void> saveOrchid({
@@ -140,9 +221,9 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
-  Future<void> deleteOrchid(String maCay) async {
-    await db.softDeleteOrchid(maCay);
-    final imgs = await db.getImagesByOrchid(maCay);
+  Future<void> deleteOrchid(String recordId) async {
+    await db.softDeleteOrchid(recordId);
+    final imgs = await db.getImagesByOrchid(recordId);
     final now = AppFormatters.nowUtcIso();
     for (final img in imgs) {
       await db.upsertImage(
@@ -154,17 +235,19 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<OrchidImage> addImageToOrchid({
+    required String orchidId,
     required String maCay,
     required File file,
     required String loaiAnh,
     bool makeAvatar = false,
   }) async {
     final now = AppFormatters.nowUtcIso();
-    final existing = await db.getImagesByOrchid(maCay);
+    final existing = await db.getImagesByOrchid(orchidId);
     final shouldBeAvatar = makeAvatar || existing.isEmpty;
 
     final img = OrchidImage(
       imageId: _uuid.v4(),
+      orchidId: orchidId,
       maCay: maCay,
       loaiAnh: loaiAnh,
       isAvatar: shouldBeAvatar,
@@ -179,7 +262,7 @@ class AppProvider extends ChangeNotifier {
           await db.upsertImage(old.copyWith(isAvatar: false, updatedAt: now), enqueueSync: true);
         }
       }
-      final orchid = await db.getOrchidByCode(maCay);
+      final orchid = await db.getOrchidById(orchidId);
       if (orchid != null) {
         await db.upsertOrchid(
           orchid.copyWith(avatarImageId: img.imageId, updatedAt: now, version: orchid.version + 1),
@@ -193,16 +276,16 @@ class AppProvider extends ChangeNotifier {
     return img;
   }
 
-  Future<void> setAvatarImage(String maCay, String imageId) async {
+  Future<void> setAvatarImage(String orchidId, String imageId) async {
     final now = AppFormatters.nowUtcIso();
-    final imgs = await db.getImagesByOrchid(maCay);
+    final imgs = await db.getImagesByOrchid(orchidId);
     for (final img in imgs) {
       final isTarget = img.imageId == imageId;
       if (img.isAvatar != isTarget) {
         await db.upsertImage(img.copyWith(isAvatar: isTarget, updatedAt: now), enqueueSync: true);
       }
     }
-    final orchid = await db.getOrchidByCode(maCay);
+    final orchid = await db.getOrchidById(orchidId);
     if (orchid != null) {
       await db.upsertOrchid(
         orchid.copyWith(avatarImageId: imageId, updatedAt: now, version: orchid.version + 1),
@@ -218,11 +301,12 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
-  Future<List<CareLog>> getCareLogs(String maCay) async {
-    return db.getCareLogsByOrchid(maCay);
+  Future<List<CareLog>> getCareLogs(String orchidId) async {
+    return db.getCareLogsByOrchid(orchidId);
   }
 
   Future<void> addCareLog({
+    required String orchidId,
     required String maCay,
     required String ngayThucHien,
     required String loaiSuKien,
@@ -231,6 +315,7 @@ class AppProvider extends ChangeNotifier {
     final now = AppFormatters.nowUtcIso();
     final log = CareLog(
       logId: _uuid.v4(),
+      orchidId: orchidId,
       maCay: maCay,
       ngayThucHien: ngayThucHien,
       loaiSuKien: loaiSuKien,
@@ -292,19 +377,18 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
-  Future<Orchid?> lookupByQrCode(String rawCode) async {
-    final code = rawCode.trim().toUpperCase();
-    final local = await db.getOrchidByCode(code);
-    if (local != null && !local.isDeleted) return local;
+  Future<List<Orchid>> lookupByQrCode(String rawCode) async {
+    final localMatches = await db.findOrchidsByQrValue(rawCode);
+    if (localMatches.isNotEmpty) return localMatches;
 
     if (isSignedIn) {
-      final remote = await syncService.fetchSingleOrchidFromDrive(code);
-      if (remote != null) {
+      final remoteMatches = await syncService.fetchOrchidsByQrFromDrive(rawCode);
+      if (remoteMatches.isNotEmpty) {
         await loadLocalData();
-        return remote;
+        return remoteMatches;
       }
     }
-    return null;
+    return [];
   }
 
   Future<File> exportExcelBackup({bool uploadToDrive = false}) async {

@@ -1,5 +1,6 @@
 class OrchidImage {
   final String imageId;
+  final String orchidId;
   final String maCay;
   final String loaiAnh;
   final bool isAvatar;
@@ -12,6 +13,7 @@ class OrchidImage {
 
   const OrchidImage({
     required this.imageId,
+    required this.orchidId,
     required this.maCay,
     this.loaiAnh = 'Ảnh hoa',
     this.isAvatar = false,
@@ -25,6 +27,7 @@ class OrchidImage {
 
   OrchidImage copyWith({
     String? imageId,
+    String? orchidId,
     String? maCay,
     String? loaiAnh,
     bool? isAvatar,
@@ -37,6 +40,7 @@ class OrchidImage {
   }) {
     return OrchidImage(
       imageId: imageId ?? this.imageId,
+      orchidId: orchidId ?? this.orchidId,
       maCay: maCay ?? this.maCay,
       loaiAnh: loaiAnh ?? this.loaiAnh,
       isAvatar: isAvatar ?? this.isAvatar,
@@ -52,6 +56,7 @@ class OrchidImage {
   Map<String, dynamic> toMap() {
     return {
       'image_id': imageId,
+      'orchid_id': orchidId,
       'ma_cay': maCay,
       'loai_anh': loaiAnh,
       'is_avatar': isAvatar ? 1 : 0,
@@ -65,9 +70,12 @@ class OrchidImage {
   }
 
   factory OrchidImage.fromMap(Map<String, dynamic> map) {
+    final ma = (map['ma_cay'] ?? '').toString();
+    final oid = (map['orchid_id'] ?? '').toString().trim();
     return OrchidImage(
       imageId: (map['image_id'] ?? '').toString(),
-      maCay: (map['ma_cay'] ?? '').toString(),
+      orchidId: oid.isEmpty ? ma : oid,
+      maCay: ma,
       loaiAnh: (map['loai_anh'] ?? 'Ảnh hoa').toString(),
       isAvatar: map['is_avatar'] == 1 ||
           map['is_avatar'] == true ||
@@ -93,6 +101,7 @@ class OrchidImage {
     'captured_at',
     'updated_at',
     'is_deleted',
+    'orchid_id',
   ];
 
   List<Object> toSheetRow() {
@@ -106,15 +115,19 @@ class OrchidImage {
       capturedAt,
       updatedAt,
       isDeleted ? 'TRUE' : 'FALSE',
+      orchidId,
     ];
   }
 
   factory OrchidImage.fromSheetRow(List<Object?> row) {
     String cell(int index) =>
         index < row.length && row[index] != null ? row[index].toString().trim() : '';
+    final ma = cell(1);
+    final oid = cell(9).isEmpty ? ma : cell(9);
     return OrchidImage(
       imageId: cell(0),
-      maCay: cell(1),
+      orchidId: oid,
+      maCay: ma,
       loaiAnh: cell(2).isEmpty ? 'Ảnh hoa' : cell(2),
       isAvatar: cell(3).toUpperCase() == 'TRUE',
       driveFileId: cell(4).isEmpty ? null : cell(4),

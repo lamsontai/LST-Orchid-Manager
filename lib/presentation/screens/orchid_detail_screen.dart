@@ -16,9 +16,9 @@ import '../widgets/image_viewer_screen.dart';
 import 'orchid_form_screen.dart';
 
 class OrchidDetailScreen extends StatefulWidget {
-  final String maCay;
+  final String recordId;
 
-  const OrchidDetailScreen({super.key, required this.maCay});
+  const OrchidDetailScreen({super.key, required this.recordId});
 
   @override
   State<OrchidDetailScreen> createState() => _OrchidDetailScreenState();
@@ -34,7 +34,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
   }
 
   Future<void> _loadLogs() async {
-    final logs = await context.read<AppProvider>().getCareLogs(widget.maCay);
+    final logs = await context.read<AppProvider>().getCareLogs(widget.recordId);
     if (mounted) setState(() => _careLogs = logs);
   }
 
@@ -43,7 +43,9 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Xác nhận xóa cây lan'),
-        content: Text('Bạn có chắc muốn xóa ${orchid.maCay} (${orchid.tenCay})? Thao tác này sẽ đồng bộ lên Google Drive.'),
+        content: Text(
+          'Bạn có chắc muốn xóa ${orchid.maCay} - Chậu ${orchid.maChau} (${orchid.tenCay})? Thao tác này sẽ đồng bộ lên Google Drive.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Hủy')),
           ElevatedButton(
@@ -55,7 +57,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
       ),
     );
     if (ok == true && mounted) {
-      await context.read<AppProvider>().deleteOrchid(orchid.maCay);
+      await context.read<AppProvider>().deleteOrchid(orchid.recordId);
       if (mounted) Navigator.pop(context);
     }
   }
@@ -90,12 +92,22 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
     if (fromCamera) {
       final file = await provider.imageService.captureFromCamera(orchid.maCay);
       if (file != null) {
-        await provider.addImageToOrchid(maCay: orchid.maCay, file: file, loaiAnh: selectedCat);
+        await provider.addImageToOrchid(
+          orchidId: orchid.recordId,
+          maCay: orchid.maCay,
+          file: file,
+          loaiAnh: selectedCat,
+        );
       }
     } else {
       final files = await provider.imageService.pickMultipleFromGallery(orchid.maCay);
       for (final f in files) {
-        await provider.addImageToOrchid(maCay: orchid.maCay, file: f, loaiAnh: selectedCat);
+        await provider.addImageToOrchid(
+          orchidId: orchid.recordId,
+          maCay: orchid.maCay,
+          file: f,
+          loaiAnh: selectedCat,
+        );
       }
     }
   }
@@ -142,17 +154,21 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
   Future<void> _shareOrchid(Orchid orchid) async {
     final provider = context.read<AppProvider>();
     final avatar = provider.avatarFor(orchid);
+    final parent = provider.findOrchidById(orchid.parentId);
     final info = StringBuffer()
       ..writeln('🌿 LST ORCHID MANAGER')
       ..writeln('Mã cây: ${orchid.maCay}')
-      ..writeln('Tên cây: ${orchid.tenCay}')
+      ..writeln('Tên giống: ${orchid.tenCay}')
       ..writeln('Mã chậu: ${orchid.maChau}')
       ..writeln('Màu hoa: ${orchid.mauHoa}')
       ..writeln('Tình trạng: ${orchid.tinhTrang}')
       ..writeln('Vị trí: ${orchid.viTri}')
       ..writeln('Ngày sở hữu: ${AppFormatters.formatDateDisplay(orchid.ngaySoHuu)}')
-      ..writeln('Nguồn gốc: ${orchid.nguonGoc}')
-      ..writeln('Ghi chú: ${orchid.ghiChu}');
+      ..writeln('Nguồn gốc: ${orchid.nguonGoc}');
+    if (parent != null) {
+      info.writeln('Cây mẹ: ${parent.maCay} (${parent.maChau}) - ${parent.tenCay}');
+    }
+    info.writeln('Ghi chú: ${orchid.ghiChu}');
 
     if (avatar?.localPath != null && File(avatar!.localPath!).existsSync()) {
       await Share.shareXFiles([XFile(avatar.localPath!)], text: info.toString());
@@ -161,16 +177,42 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
     }
   }
 
-  Future<void> _exportQrOrBarcodePng(Orchid orchid, {required bool isBarcode}) async {
+  /// Lưu trực tiếp PNG QR / Barcode vào Thư viện ảnh Android (kèm nút chia sẻ nhanh)
+  Future<void> _saveCodeToGallery(Orchid orchid, {required bool isBarcode}) async {
     final provider = context.read<AppProvider>();
-    final file = isBarcode
-        ? await provider.qrBarcodeService.saveBarcodePngToFile(orchid.maCay)
-        : await provider.qrBarcodeService.saveQrPngToFile(orchid.qrCodeValue);
-    if (!mounted) return;
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: '${isBarcode ? "Barcode" : "QR Code"} - ${orchid.maCay} (${orchid.tenCay})',
-    );
+    final baseName = '${orchid.maCay}_${orchid.maChau}';
+    try {
+      final file = isBarcode
+          ? await provider.qrBarcodeService.saveBarcodeToGallery(orchid.qrCodeValue, baseName)
+          : await provider.qrBarcodeService.saveQrToGallery(orchid.qrCodeValue, baseName);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Đã lưu ${isBarcode ? "Barcode" : "QR Code"} vào Thư viện ảnh (${AppConstants.galleryAlbumName})!',
+          ),
+          backgroundColor: AppTheme.primaryGreen,
+          action: SnackBarAction(
+            label: 'Chia sẻ',
+            textColor: Colors.white,
+            onPressed: () {
+              Share.shareXFiles(
+                [XFile(file.path)],
+                text: '${isBarcode ? "Barcode" : "QR Code"} - ${orchid.maCay} (${orchid.maChau})',
+              );
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Không thể lưu vào thư viện ảnh: $e'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
   }
 
   Future<void> _openCareLogDialog(Orchid orchid) async {
@@ -180,6 +222,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
     );
     if (res != null && mounted) {
       await context.read<AppProvider>().addCareLog(
+            orchidId: orchid.recordId,
             maCay: orchid.maCay,
             ngayThucHien: res.ngayThucHien,
             loaiSuKien: res.loaiSuKien,
@@ -192,21 +235,23 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AppProvider>();
-    final matching = provider.orchids.where((o) => o.maCay == widget.maCay).toList();
-    if (matching.isEmpty) {
+    final orchid = provider.findOrchidById(widget.recordId);
+    if (orchid == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Chi tiết cây lan')),
         body: const Center(child: Text('Không tìm thấy dữ liệu cây lan này.')),
       );
     }
 
-    final orchid = matching.first;
-    final images = provider.imagesFor(orchid.maCay);
+    final images = provider.imagesFor(orchid.recordId);
     final avatar = provider.avatarFor(orchid);
+    final parent = provider.findOrchidById(orchid.parentId);
+    final children = provider.childrenOf(orchid.recordId);
+    final otherPots = provider.potsWithSameCode(orchid.maCay, excludeRecordId: orchid.recordId);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(orchid.maCay),
+        title: Text('${orchid.maCay} • ${orchid.maChau}'),
         actions: [
           IconButton(
             tooltip: 'Chia sẻ',
@@ -260,7 +305,6 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Tên cây & Tình trạng
           Text(
             orchid.tenCay,
             style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: AppTheme.textDark),
@@ -344,7 +388,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                                       title: const Text('Đặt làm ảnh đại diện'),
                                       onTap: () async {
                                         Navigator.pop(ctx);
-                                        await provider.setAvatarImage(orchid.maCay, img.imageId);
+                                        await provider.setAvatarImage(orchid.recordId, img.imageId);
                                       },
                                     ),
                                     ListTile(
@@ -388,19 +432,88 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                         },
                       ),
                     ),
-                  if (images.isNotEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Mẹo: Nhấn để phóng to toàn màn hình • Nhấn giữ để đặt ảnh đại diện hoặc xóa.',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                      ),
-                    ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
+
+          // Mối quan hệ phả hệ (Cây mẹ, Cây con, Các chậu cùng mã cây)
+          if (parent != null || children.isNotEmpty || otherPots.isNotEmpty) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Mối quan hệ & Chậu cùng loại',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Divider(),
+                    if (parent != null)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const CircleAvatar(
+                          backgroundColor: AppTheme.lightGreenSurface,
+                          child: Icon(Icons.account_tree, color: AppTheme.primaryGreen, size: 20),
+                        ),
+                        title: const Text('Cây mẹ (Cây gốc)', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                        subtitle: Text(
+                          '${parent.maCay} • Chậu ${parent.maChau} — ${parent.tenCay}',
+                          style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.textDark),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: parent.recordId)),
+                        ),
+                      ),
+                    if (children.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text('Các cây con (${children.length}):',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.primaryGreen)),
+                      ...children.map(
+                        (child) => ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.subdirectory_arrow_right, color: AppTheme.secondaryGreen),
+                          title: Text('${child.maCay} • Chậu ${child.maChau}'),
+                          subtitle: Text(child.tenCay, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: const Icon(Icons.chevron_right, size: 18),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: child.recordId)),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (otherPots.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text('Chậu khác cùng mã ${orchid.maCay} (${otherPots.length}):',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textMuted)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: otherPots
+                            .map(
+                              (p) => ActionChip(
+                                avatar: const Icon(Icons.yard_outlined, size: 16, color: AppTheme.primaryGreen),
+                                label: Text('Chậu ${p.maChau}'),
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (_) => OrchidDetailScreen(recordId: p.recordId)),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
 
           // Thông tin chi tiết
           Card(
@@ -424,7 +537,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
           ),
           const SizedBox(height: 12),
 
-          // QR Code & Barcode Code 128
+          // QR Code & Barcode Code 128 + Lưu vào Thư viện ảnh
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -442,8 +555,8 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                   const SizedBox(height: 10),
                   BarcodeWidget(
                     barcode: Barcode.code128(),
-                    data: orchid.maCay,
-                    width: 230,
+                    data: orchid.qrCodeValue,
+                    width: 240,
                     height: 62,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
@@ -464,14 +577,14 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                         label: const Text('In QR + Barcode'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _exportQrOrBarcodePng(orchid, isBarcode: false),
-                        icon: const Icon(Icons.download, size: 18),
-                        label: const Text('Lưu PNG QR'),
+                        onPressed: () => _saveCodeToGallery(orchid, isBarcode: false),
+                        icon: const Icon(Icons.save_alt, size: 18),
+                        label: const Text('Lưu QR vào Thư viện'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _exportQrOrBarcodePng(orchid, isBarcode: true),
+                        onPressed: () => _saveCodeToGallery(orchid, isBarcode: true),
                         icon: const Icon(Icons.view_week, size: 18),
-                        label: const Text('Lưu PNG Barcode'),
+                        label: const Text('Lưu Barcode vào Thư viện'),
                       ),
                     ],
                   ),
