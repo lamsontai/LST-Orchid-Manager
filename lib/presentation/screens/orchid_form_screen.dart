@@ -10,7 +10,6 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/orchid.dart';
 import '../../data/models/orchid_image.dart';
 import '../../providers/app_provider.dart';
-import '../../services/cost_engine.dart';
 
 class _PendingImage {
   final File file;
@@ -577,7 +576,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         SnackBar(
           content: Text(
             shouldAlloc
-                ? 'Đã lưu $maCay ($maChau) và tự động phân bổ giá vốn từ cây mẹ!'
+                ? 'Đã lưu cây con $maCay ($maChau) (giá vốn gốc 0 đ)!'
                 : (_isEdit ? 'Đã cập nhật đầy đủ thông tin $maCay ($maChau)' : 'Đã thêm $maCay ($maChau)'),
           ),
           backgroundColor: AppTheme.primaryGreen,
@@ -962,11 +961,11 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           title: const Text(
-                            'Tự động phân bổ giá vốn từ cây mẹ',
+                            'Cây con tách từ cây mẹ (Giá vốn cây = 0 đ)',
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                           ),
                           subtitle: const Text(
-                            'Chia đều vốn còn lại của cây mẹ cho (1 mẹ + số cây con)',
+                            'Không khấu trừ giá vốn cây mẹ; chỉ tính tiền chậu/móc ban đầu nếu có',
                             style: TextStyle(fontSize: 11.5),
                           ),
                           value: _allocateFromParent,
@@ -1013,25 +1012,13 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                             ],
                           ),
                           const SizedBox(height: 8),
-                          Builder(
-                            builder: (_) {
-                              final parentRem = provider.remainingBaseCostForOrchid(parentOrchid.recordId);
-                              final cnt = int.tryParse(_propChildCountCtrl.text.trim()) ?? 1;
-                              final alloc = CostEngine.calculatePropagationAllocation(
-                                parentRemainingBefore: parentRem,
-                                childCount: cnt < 1 ? 1 : cnt,
-                              );
-                              return Text(
-                                'Vốn còn lại cây mẹ: ${AppFormatters.formatVnd(parentRem)} → '
-                                'Cây con nhận: ${AppFormatters.formatVnd(alloc.allocatedPerChild)} '
-                                '(Mẹ còn lại: ${AppFormatters.formatVnd(parentRem - alloc.allocatedPerChild)})',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.primaryGreen,
-                                ),
-                              );
-                            },
+                          const Text(
+                            'Giá vốn gốc cây con: 0 đ  •  Cây mẹ giữ nguyên 100% giá vốn hiện tại.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.primaryGreen,
+                            ),
                           ),
                         ],
                       ],

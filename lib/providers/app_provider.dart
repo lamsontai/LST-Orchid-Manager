@@ -290,6 +290,26 @@ class AppProvider extends ChangeNotifier {
       .where((b) => !b.isDeleted && !b.isVoided && b.quantityRemaining > 0 && (b.isExpired || b.isExpiringSoon))
       .toList();
 
+  /// Danh sách các cây đang hoạt động tính đến cuối ngày [dateStr] (yyyy-MM-dd)
+  List<Orchid> activePlantsAtDate(String dateStr) {
+    return _orchids.where((o) {
+      if (!o.isActiveForElectricity) return false;
+      final owned = o.ngaySoHuu?.trim() ?? '';
+      if (owned.isNotEmpty) {
+        return owned.compareTo(dateStr) <= 0;
+      }
+      if (o.createdAt.length >= 10) {
+        return o.createdAt.substring(0, 10).compareTo(dateStr) <= 0;
+      }
+      return true;
+    }).toList();
+  }
+
+  /// Kiểm tra lô nhập kho đã có giao dịch xuất kho còn hiệu lực hay chưa
+  bool hasActiveUsagesForBatch(String batchId) {
+    return _supplyUsages.any((u) => u.batchId == batchId && !u.isReversed && !u.isDeleted);
+  }
+
   // ================= KHỞI TẠO & NẠP DỮ LIỆU =================
   Future<void> initialize() async {
     _isLoading = true;
@@ -394,98 +414,55 @@ class AppProvider extends ChangeNotifier {
       version: isEdit ? orchid.version + 1 : 1,
     );
 
-    final alreadyAllocated = isEdit &&
-        previousOrchid != null &&
-        previousOrchid.propagationBatchId != null &&
-        previousOrchid.propagationBatchId!.isNotEmpty;
+    final isChildFromParent =
+        allocateFromParent && orchid.parentId != null && orchid.parentId!.isNotEmpty;
 
-    final shouldAllocateFromParent =
-        allocateFromParent && !alreadyAllocated && orchid.parentId != null && orchid.parentId!.isNotEmpty;
-
-    if (shouldAllocateFromParent) {
+    if (isChildFromParent) {
+      // Quy tắc V2.1: Cây con tách từ cây mẹ có giá vốn gốc = 0 đồng, không khấu trừ giá vốn cây mẹ
       final parent = findOrchidById(orchid.parentId);
-      if (parent != null) {
-        await _ensureParentBaseTxExists(parent, now);
-        await _ensureParentBaseTxExists(parent, now);
-    final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
-        final count = propagationChildCount < 1 ? 1 : propagationChildCount;
-        final alloc = CostEngine.calculatePropagationAllocation(
-          parentRemainingBefore: parentRemBefore,
-          childCount: count,
-        );
-        final batchId = _uuid.v4();
-        final propDate = orchid.propagationDate ?? txDate;
+      final propDate = orchid.propagationDate ?? txDate;
+      String? batchId = toSave.propagationBatchId;
 
+      if (!isEdit && parent != null && (batchId == null || batchId.isEmpty)) {
+        batchId = _uuid.v4();
+        final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
+        final count = propagationChildCount < 1 ? 1 : propagationChildCount;
         await db.upsertPropagationBatch(
           PropagationBatch(
             batchId: batchId,
             parentOrchidId: parent.recordId,
             propagationDate: propDate,
             childCount: count,
-            parentCostBefore: alloc.parentRemainingBefore,
-            allocatedPerPlant: alloc.allocatedPerChild,
-            note: 'Tách $count cây con từ ${parent.maCay} (${parent.maChau})',
+            parentCostBefore: parentRemBefore,
+            allocatedPerPlant: 0,
+            note: 'Tách $count cây con từ ${parent.maCay} (${parent.maChau}) - Giá vốn cây con 0đ',
             createdAt: now,
             updatedAt: now,
           ),
           enqueueSync: true,
         );
-
-        if (alloc.allocatedPerChild > 0) {
-          await db.upsertCostTransaction(
-            CostTransaction(
-              txId: _uuid.v4(),
-              txDate: propDate,
-              orchidId: parent.recordId,
-              maCay: parent.maCay,
-              txType: AppConstants.txParentAllocOut,
-              amount: -alloc.allocatedPerChild,
-              description: 'Phân bổ 1/${count + 1} giá vốn sang cây con ${toSave.maCay} (${toSave.maChau})',
-              refId: batchId,
-              createdAt: now,
-              updatedAt: now,
-            ),
-            enqueueSync: true,
-          );
-
-          await db.upsertCostTransaction(
-            CostTransaction(
-              txId: _uuid.v4(),
-              txDate: propDate,
-              orchidId: toSave.recordId,
-              maCay: toSave.maCay,
-              txType: AppConstants.txParentAllocIn,
-              amount: alloc.allocatedPerChild,
-              description: 'Nhận giá vốn phân bổ từ cây mẹ ${parent.maCay} (${parent.maChau})',
-              refId: batchId,
-              createdAt: now,
-              updatedAt: now,
-            ),
-            enqueueSync: true,
-          );
-        }
-
-        // Nếu trước đó cây này có tiền mua riêng thì xóa giao dịch mua ban đầu để tránh tính trùng
-        await _syncInitialCostTx(
-          txId: 'INIT_${toSave.recordId}',
-          txDate: txDate,
-          orchidId: toSave.recordId,
-          maCay: toSave.maCay,
-          txType: AppConstants.txInitialPurchase,
-          amount: 0,
-          description: 'Tiền mua cây ban đầu',
-          now: now,
-        );
-
-        toSave = toSave.copyWith(
-          giaMua: 0,
-          allocatedParentCost: alloc.allocatedPerChild,
-          propagationDate: propDate,
-          propagationBatchId: batchId,
-        );
       }
-    } else if (!alreadyAllocated) {
-      // Đồng bộ tiền mua cây ban đầu (áp dụng cho cả thêm mới và chỉnh sửa)
+
+      // Đảm bảo không có giao dịch mua ban đầu cho cây con tách từ cây mẹ
+      await _syncInitialCostTx(
+        txId: 'INIT_${toSave.recordId}',
+        txDate: txDate,
+        orchidId: toSave.recordId,
+        maCay: toSave.maCay,
+        txType: AppConstants.txInitialPurchase,
+        amount: 0,
+        description: 'Tiền mua cây ban đầu',
+        now: now,
+      );
+
+      toSave = toSave.copyWith(
+        giaMua: 0,
+        allocatedParentCost: 0,
+        propagationDate: propDate,
+        propagationBatchId: batchId,
+      );
+    } else {
+      // Cây mua mới hoặc chỉnh sửa cây gốc: đồng bộ tiền mua cây ban đầu
       await _syncInitialCostTx(
         txId: 'INIT_${toSave.recordId}',
         txDate: txDate,
@@ -498,7 +475,7 @@ class AppProvider extends ChangeNotifier {
       );
     }
 
-    // Đồng bộ tiền chậu ban đầu & tiền móc treo ban đầu (áp dụng cho cả thêm mới và chỉnh sửa)
+    // Đồng bộ tiền chậu ban đầu & tiền móc treo ban đầu (áp dụng cho cả cây mua mới và cây con)
     await _syncInitialCostTx(
       txId: 'INITPOT_${toSave.recordId}',
       txDate: txDate,
@@ -522,7 +499,6 @@ class AppProvider extends ChangeNotifier {
 
     await db.upsertOrchid(toSave, enqueueSync: true);
 
-    // Nếu người dùng chỉnh sửa Mã cây -> đồng bộ ma_cay trên toàn bộ ảnh, lịch sử chăm sóc, giao dịch & xuất kho
     if (isEdit && previousOrchid != null && previousOrchid.maCay != toSave.maCay) {
       await db.updateMaCayAcrossRelatedTables(toSave.recordId, toSave.maCay);
     }
@@ -534,7 +510,7 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
-  /// Tách nhanh nhiều cây con cùng 1 đợt từ cây mẹ (bảo toàn 100% tổng giá vốn)
+  /// Tách nhanh nhiều cây con cùng 1 đợt từ cây mẹ (V2.1: giá vốn cây con = 0 đồng, không trừ vốn cây mẹ)
   Future<void> propagateMultipleChildren({
     required Orchid parent,
     required String propagationDate,
@@ -545,12 +521,7 @@ class AppProvider extends ChangeNotifier {
   }) async {
     if (childCount < 1) throw Exception('Số lượng cây con phải từ 1 trở lên.');
     final now = AppFormatters.nowUtcIso();
-    await _ensureParentBaseTxExists(parent, now);
     final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
-    final alloc = CostEngine.calculatePropagationAllocation(
-      parentRemainingBefore: parentRemBefore,
-      childCount: childCount,
-    );
     final batchId = _uuid.v4();
 
     await db.upsertPropagationBatch(
@@ -559,32 +530,14 @@ class AppProvider extends ChangeNotifier {
         parentOrchidId: parent.recordId,
         propagationDate: propagationDate,
         childCount: childCount,
-        parentCostBefore: alloc.parentRemainingBefore,
-        allocatedPerPlant: alloc.allocatedPerChild,
-        note: note.isEmpty ? 'Tách $childCount cây con từ ${parent.maCay}' : note,
+        parentCostBefore: parentRemBefore,
+        allocatedPerPlant: 0,
+        note: note.isEmpty ? 'Tách $childCount cây con từ ${parent.maCay} (giá vốn 0đ)' : note,
         createdAt: now,
         updatedAt: now,
       ),
       enqueueSync: true,
     );
-
-    if (alloc.totalTransferredOut > 0) {
-      await db.upsertCostTransaction(
-        CostTransaction(
-          txId: _uuid.v4(),
-          txDate: propagationDate,
-          orchidId: parent.recordId,
-          maCay: parent.maCay,
-          txType: AppConstants.txParentAllocOut,
-          amount: -alloc.totalTransferredOut,
-          description: 'Phân bổ giá vốn sang $childCount cây con (đợt ${AppFormatters.formatDateDisplay(propagationDate)})',
-          refId: batchId,
-          createdAt: now,
-          updatedAt: now,
-        ),
-        enqueueSync: true,
-      );
-    }
 
     for (int i = 0; i < childCount; i++) {
       final nextPot = await generateNextPotCode(forMaCay: parent.maCay);
@@ -605,7 +558,7 @@ class AppProvider extends ChangeNotifier {
         parentId: parent.recordId,
         initialPotCost: potCostPerChild,
         initialHookCost: hookCostPerChild,
-        allocatedParentCost: alloc.allocatedPerChild,
+        allocatedParentCost: 0,
         propagationDate: propagationDate,
         propagationBatchId: batchId,
         createdAt: now,
@@ -613,23 +566,6 @@ class AppProvider extends ChangeNotifier {
       );
       await db.upsertOrchid(child, enqueueSync: true);
 
-      if (alloc.allocatedPerChild > 0) {
-        await db.upsertCostTransaction(
-          CostTransaction(
-            txId: _uuid.v4(),
-            txDate: propagationDate,
-            orchidId: recId,
-            maCay: child.maCay,
-            txType: AppConstants.txParentAllocIn,
-            amount: alloc.allocatedPerChild,
-            description: 'Nhận giá vốn phân bổ từ cây mẹ ${parent.maCay} (${parent.maChau})',
-            refId: batchId,
-            createdAt: now,
-            updatedAt: now,
-          ),
-          enqueueSync: true,
-        );
-      }
       if (potCostPerChild > 0) {
         await db.upsertCostTransaction(
           CostTransaction(
@@ -788,16 +724,17 @@ class AppProvider extends ChangeNotifier {
     await runDailyElectricityCatchUp();
   }
 
-  /// Tự động tạo & phân bổ chi phí điện cho các ngày còn thiếu đến hôm nay (chống trùng theo ngày + máy bơm)
+  /// Tự động tính & phân bổ chi phí điện đến CUỐI NGÀY HÔM TRƯỚC khi mở ứng dụng trong ngày.
+  /// Công thức: Tiền điện 1 cây = Tổng tiền điện ngày / Tổng số cây đang chăm tại cuối ngày tính tiền điện.
   Future<int> runDailyElectricityCatchUp() async {
     if (_pumpConfigs.isEmpty) return 0;
-    final activePlants = _orchids.where((o) => o.isActiveForElectricity).toList();
-    if (activePlants.isEmpty) return 0;
 
     final existingLogIds = _electricityLogs.map((l) => l.logId).toSet();
     final pumpNames = _pumpConfigs.map((c) => c.pumpName).toSet();
     final today = DateTime.now();
     final todayOnly = DateTime(today.year, today.month, today.day);
+    // Chỉ chốt tính tiền điện đến cuối ngày hôm trước
+    final lastTargetDate = todayOnly.subtract(const Duration(days: 1));
     final now = AppFormatters.nowUtcIso();
     int createdCount = 0;
 
@@ -807,20 +744,19 @@ class AppProvider extends ChangeNotifier {
       if (configs.isEmpty) continue;
 
       final firstDate = DateTime.tryParse(configs.first.effectiveFrom);
-      if (firstDate == null || firstDate.isAfter(todayOnly)) continue;
+      if (firstDate == null || firstDate.isAfter(lastTargetDate)) continue;
 
       // Giới hạn catch-up tối đa 365 ngày gần nhất để bảo vệ hiệu năng
-      final minStart = todayOnly.subtract(const Duration(days: 365));
+      final minStart = lastTargetDate.subtract(const Duration(days: 365));
       var cursor = firstDate.isBefore(minStart) ? minStart : firstDate;
 
       final safePump = CodeGenerator.safeFileName(pump);
 
-      while (!cursor.isAfter(todayOnly)) {
+      while (!cursor.isAfter(lastTargetDate)) {
         final dateStr = AppFormatters.formatDateIso(cursor);
         final logId = 'ELEC_${safePump}_$dateStr';
 
         if (!existingLogIds.contains(logId)) {
-          // Tìm cấu hình có hiệu lực gần nhất <= dateStr (không sửa dữ liệu lịch sử)
           PumpConfig? activeCfg;
           for (final c in configs) {
             if (c.effectiveFrom.compareTo(dateStr) <= 0) {
@@ -829,12 +765,8 @@ class AppProvider extends ChangeNotifier {
           }
 
           if (activeCfg != null) {
-            // Đếm các cây đang hoạt động đã có mặt vào ngày dateStr
-            final eligiblePlants = activePlants.where((o) {
-              final owned = o.ngaySoHuu;
-              if (owned == null || owned.isEmpty) return true;
-              return owned.compareTo(dateStr) <= 0;
-            }).toList();
+            // Lấy tổng số cây đang chăm tại cuối ngày dateStr
+            final eligiblePlants = activePlantsAtDate(dateStr);
 
             if (eligiblePlants.isNotEmpty) {
               final kwh = CostEngine.calculateDailyKwh(
@@ -876,7 +808,7 @@ class AppProvider extends ChangeNotifier {
                     maCay: plant.maCay,
                     txType: AppConstants.txElectricity,
                     amount: perPlant,
-                    description: 'Điện $pump (${eligiblePlants.length} cây)',
+                    description: 'Điện $pump ngày ${AppFormatters.formatDateDisplay(dateStr)} (${eligiblePlants.length} cây)',
                     refId: logId,
                     createdAt: now,
                     updatedAt: now,
@@ -900,7 +832,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   // ================= KHO PHÂN BÓN & THUỐC BVTV (FIFO) =================
-  Future<void> addSupplyItem({
+  Future<String> addSupplyItem({
     required String itemCode,
     required String itemName,
     required String category,
@@ -908,11 +840,17 @@ class AppProvider extends ChangeNotifier {
     String specification = '',
     required String unit,
     String note = '',
+    double? initialQuantity,
+    double? initialTotalPrice,
+    String? initialImportDate,
+    String? initialExpiryDate,
+    String initialSupplier = '',
   }) async {
     final now = AppFormatters.nowUtcIso();
+    final itemId = _uuid.v4();
     await db.upsertSupplyItem(
       SupplyItem(
-        itemId: _uuid.v4(),
+        itemId: itemId,
         itemCode: itemCode.trim().toUpperCase(),
         itemName: itemName.trim(),
         category: category,
@@ -922,6 +860,56 @@ class AppProvider extends ChangeNotifier {
         note: note.trim(),
         createdAt: now,
         updatedAt: now,
+      ),
+      enqueueSync: true,
+    );
+
+    if (initialQuantity != null && initialQuantity > 0) {
+      final totalPrice = initialTotalPrice ?? 0;
+      await db.upsertSupplyBatch(
+        SupplyBatch(
+          batchId: _uuid.v4(),
+          itemId: itemId,
+          importDate: initialImportDate ?? AppFormatters.formatDateIso(DateTime.now()),
+          quantityIn: initialQuantity,
+          quantityRemaining: initialQuantity,
+          totalPurchasePrice: totalPrice,
+          unitCost: totalPrice / initialQuantity,
+          expiryDate: initialExpiryDate,
+          supplier: initialSupplier.trim(),
+          note: 'Nhập kho ban đầu khi tạo mã hàng',
+          createdAt: now,
+          updatedAt: now,
+        ),
+        enqueueSync: true,
+      );
+    }
+
+    await loadLocalData();
+    return itemId;
+  }
+
+  /// Chỉnh sửa thông tin mã hàng tồn kho (Phân bón / Thuốc BVTV)
+  Future<void> updateSupplyItem({
+    required SupplyItem existing,
+    required String itemCode,
+    required String itemName,
+    String activeIngredient = '',
+    String specification = '',
+    required String unit,
+    String note = '',
+  }) async {
+    final now = AppFormatters.nowUtcIso();
+    await db.upsertSupplyItem(
+      existing.copyWith(
+        itemCode: itemCode.trim().toUpperCase(),
+        itemName: itemName.trim(),
+        activeIngredient: activeIngredient.trim(),
+        specification: specification.trim(),
+        unit: unit,
+        note: note.trim(),
+        updatedAt: now,
+        version: existing.version + 1,
       ),
       enqueueSync: true,
     );
@@ -938,7 +926,7 @@ class AppProvider extends ChangeNotifier {
     String note = '',
   }) async {
     if (quantityIn <= 0) throw Exception('Khối lượng nhập phải lớn hơn 0.');
-    if (totalPurchasePrice < 0) throw Exception('Giá mua không hợp lệ.');
+    if (totalPurchasePrice < 0) throw Exception('Tổng thành tiền nhập không hợp lệ.');
     final now = AppFormatters.nowUtcIso();
     final unitCost = totalPurchasePrice / quantityIn;
     await db.upsertSupplyBatch(
@@ -961,7 +949,56 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
-  /// Kiểm tra & hủy lô nhập kho (chặn hủy nếu đã phát sinh giao dịch xuất kho chưa đảo)
+  /// Chỉnh sửa thông tin lô nhập kho (nếu chưa có lượt xuất kho thì cho phép sửa cả khối lượng & tổng thành tiền)
+  Future<void> updateSupplyBatch({
+    required SupplyBatch existing,
+    required String importDate,
+    required double quantityIn,
+    required double totalPurchasePrice,
+    String? expiryDate,
+    String supplier = '',
+    String note = '',
+  }) async {
+    final hasUsages = hasActiveUsagesForBatch(existing.batchId);
+    final now = AppFormatters.nowUtcIso();
+
+    if (hasUsages) {
+      // Đã có giao dịch xuất kho -> chỉ cho phép cập nhật thông tin mô tả, giữ nguyên số lượng & đơn giá FIFO
+      await db.upsertSupplyBatch(
+        existing.copyWith(
+          expiryDate: expiryDate,
+          clearExpiryDate: expiryDate == null || expiryDate.isEmpty,
+          supplier: supplier.trim(),
+          note: note.trim(),
+          updatedAt: now,
+          version: existing.version + 1,
+        ),
+        enqueueSync: true,
+      );
+    } else {
+      if (quantityIn <= 0) throw Exception('Khối lượng nhập phải lớn hơn 0.');
+      if (totalPurchasePrice < 0) throw Exception('Tổng thành tiền không hợp lệ.');
+      final unitCost = totalPurchasePrice / quantityIn;
+      await db.upsertSupplyBatch(
+        existing.copyWith(
+          importDate: importDate,
+          quantityIn: quantityIn,
+          quantityRemaining: quantityIn,
+          totalPurchasePrice: totalPurchasePrice,
+          unitCost: unitCost,
+          expiryDate: expiryDate,
+          clearExpiryDate: expiryDate == null || expiryDate.isEmpty,
+          supplier: supplier.trim(),
+          note: note.trim(),
+          updatedAt: now,
+          version: existing.version + 1,
+        ),
+        enqueueSync: true,
+      );
+    }
+    await loadLocalData();
+  }
+
   Future<void> voidSupplyBatch(SupplyBatch batch) async {
     final activeUsages = _supplyUsages
         .where((u) => u.batchId == batch.batchId && !u.isReversed && !u.isDeleted)
@@ -984,7 +1021,7 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
-  /// Xuất kho FIFO cho 1 hoặc nhiều cây lan, ghi nhận riêng lượng dùng & chi phí cho từng cây
+  /// Xuất kho FIFO cho 1 hoặc nhiều cây lan cụ thể
   Future<void> useSupplyFifoForPlants({
     required SupplyItem item,
     required String usageDate,
@@ -995,12 +1032,7 @@ class AppProvider extends ChangeNotifier {
     final totalNeeded = quantityByPlant.values.fold<double>(0, (s, q) => s + q);
     if (totalNeeded <= 0) throw Exception('Tổng khối lượng sử dụng phải lớn hơn 0.');
 
-    // Tạo bản sao tạm để chạy kiểm tra đủ tồn kho trước khi ghi DB
-    final workingBatches = batchesForSupply(item.itemId)
-        .map((b) => b.copyWith())
-        .toList();
-
-    // Kiểm tra tổng tồn kho đủ cho toàn bộ đợt xuất
+    final workingBatches = batchesForSupply(item.itemId).map((b) => b.copyWith()).toList();
     CostEngine.allocateFifo(itemBatches: workingBatches, quantityNeeded: totalNeeded);
 
     final now = AppFormatters.nowUtcIso();
@@ -1017,7 +1049,6 @@ class AppProvider extends ChangeNotifier {
       final slices = CostEngine.allocateFifo(itemBatches: workingBatches, quantityNeeded: qty);
 
       for (final slice in slices) {
-        // Trừ dần trên bản sao workingBatches cho cây tiếp theo trong cùng đợt
         final idx = workingBatches.indexWhere((b) => b.batchId == slice.batchId);
         if (idx >= 0) {
           final updatedBatch = workingBatches[idx].copyWith(
@@ -1070,6 +1101,116 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+  }
+
+  /// Ghi nhận bón phân / phun thuốc BVTV cho CẢ VƯỜN tại 1 lần cụ thể.
+  /// Công thức: Chi phí cho 1 cây = Tổng giá trị tồn kho xuất ra (FIFO) / Tổng số lượng cây tại thời điểm thực hiện.
+  Future<Map<String, dynamic>> useSupplyFifoForWholeGarden({
+    required Map<SupplyItem, double> quantityByItem,
+    required String usageDate,
+    String note = '',
+  }) async {
+    final validEntries = quantityByItem.entries.where((e) => e.value > 0).toList();
+    if (validEntries.isEmpty) {
+      throw Exception('Vui lòng chọn ít nhất 1 vật tư và nhập khối lượng sử dụng > 0.');
+    }
+
+    final gardenPlants = activePlantsAtDate(usageDate);
+    if (gardenPlants.isEmpty) {
+      throw Exception('Không có cây lan nào đang hoạt động tại ngày ${AppFormatters.formatDateDisplay(usageDate)}.');
+    }
+
+    // Kiểm tra trước toàn bộ tồn kho FIFO cho tất cả vật tư trong đợt này
+    final plannedSlicesByItem = <String, List<FifoSlice>>{};
+    final workingBatchesByItem = <String, List<SupplyBatch>>{};
+    for (final entry in validEntries) {
+      final item = entry.key;
+      final qty = entry.value;
+      final batches = batchesForSupply(item.itemId).map((b) => b.copyWith()).toList();
+      final slices = CostEngine.allocateFifo(itemBatches: batches, quantityNeeded: qty);
+      plannedSlicesByItem[item.itemId] = slices;
+      workingBatchesByItem[item.itemId] = batches;
+    }
+
+    final now = AppFormatters.nowUtcIso();
+    final groupId = _uuid.v4();
+    final plantCount = gardenPlants.length;
+    double grandTotalCost = 0;
+
+    for (final entry in validEntries) {
+      final item = entry.key;
+      final slices = plannedSlicesByItem[item.itemId]!;
+      final workingBatches = workingBatchesByItem[item.itemId]!;
+      final txType = item.category == AppConstants.categoryPesticide
+          ? AppConstants.txPesticide
+          : AppConstants.txFertilizer;
+
+      // Trừ tồn kho trên từng lô FIFO bị lấy
+      for (final slice in slices) {
+        final idx = workingBatches.indexWhere((b) => b.batchId == slice.batchId);
+        if (idx >= 0) {
+          final updatedBatch = workingBatches[idx].copyWith(
+            quantityRemaining: workingBatches[idx].quantityRemaining - slice.quantity,
+            updatedAt: now,
+            version: workingBatches[idx].version + 1,
+          );
+          workingBatches[idx] = updatedBatch;
+          await db.upsertSupplyBatch(updatedBatch, enqueueSync: true);
+        }
+
+        grandTotalCost += slice.totalCost;
+        final qtyPerPlant = slice.quantity / plantCount;
+        final costPerPlant = slice.totalCost / plantCount;
+
+        // Phân bổ đều cho từng cây trong vườn tại thời điểm thực hiện
+        for (final orchid in gardenPlants) {
+          final usageId = _uuid.v4();
+          await db.upsertSupplyUsage(
+            SupplyUsage(
+              usageId: usageId,
+              usageGroupId: groupId,
+              usageDate: usageDate,
+              itemId: item.itemId,
+              batchId: slice.batchId,
+              orchidId: orchid.recordId,
+              maCay: orchid.maCay,
+              quantityUsed: qtyPerPlant,
+              unitCost: slice.unitCost,
+              totalCost: costPerPlant,
+              note: note.isEmpty ? 'Cả vườn ($plantCount cây)' : '$note (Cả vườn $plantCount cây)',
+              createdAt: now,
+              updatedAt: now,
+            ),
+            enqueueSync: true,
+          );
+
+          await db.upsertCostTransaction(
+            CostTransaction(
+              txId: _uuid.v4(),
+              txDate: usageDate,
+              orchidId: orchid.recordId,
+              maCay: orchid.maCay,
+              txType: txType,
+              amount: costPerPlant,
+              description:
+                  '${item.itemName} (Cả vườn $plantCount cây): ${AppFormatters.formatQty(qtyPerPlant)} ${item.unit}'
+                  '${note.isNotEmpty ? " - $note" : ""}',
+              refId: usageId,
+              createdAt: now,
+              updatedAt: now,
+            ),
+            enqueueSync: true,
+          );
+        }
+      }
+    }
+
+    await loadLocalData();
+    return {
+      'plantCount': plantCount,
+      'totalCost': grandTotalCost,
+      'costPerPlant': grandTotalCost / plantCount,
+    };
   }
 
   // ================= XÓA CÂY, ẢNH & LỊCH SỬ CHĂM SÓC =================

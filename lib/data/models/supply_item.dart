@@ -27,6 +27,33 @@ class SupplyItem {
     this.isDeleted = false,
   });
 
+  SupplyItem copyWith({
+    String? itemCode,
+    String? itemName,
+    String? activeIngredient,
+    String? specification,
+    String? unit,
+    String? note,
+    String? updatedAt,
+    int? version,
+    bool? isDeleted,
+  }) {
+    return SupplyItem(
+      itemId: itemId,
+      itemCode: itemCode ?? this.itemCode,
+      itemName: itemName ?? this.itemName,
+      category: category,
+      activeIngredient: activeIngredient ?? this.activeIngredient,
+      specification: specification ?? this.specification,
+      unit: unit ?? this.unit,
+      note: note ?? this.note,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      version: version ?? this.version,
+      isDeleted: isDeleted ?? this.isDeleted,
+    );
+  }
+
   Map<String, dynamic> toMap() => {
         'item_id': itemId,
         'item_code': itemCode,

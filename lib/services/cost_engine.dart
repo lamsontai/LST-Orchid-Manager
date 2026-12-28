@@ -61,31 +61,18 @@ class OrchidCostSummary {
 }
 
 class CostEngine {
-  /// Phân bổ giá vốn còn lại của cây mẹ cho (1 cây mẹ + childCount cây con).
-  /// Bảo toàn tuyệt đối tổng giá vốn: parentRemainingAfter + childCount * allocatedPerChild == parentRemainingBefore.
+  /// Quy tắc V2.1: Cây con tách từ cây mẹ có giá vốn ban đầu = 0 đồng (không phân bổ/khấu trừ từ cây mẹ).
+  /// Cây mẹ giữ nguyên 100% giá vốn hiện có.
   static PropagationAllocation calculatePropagationAllocation({
     required double parentRemainingBefore,
     required int childCount,
   }) {
-    if (childCount <= 0 || parentRemainingBefore <= 0) {
-      return PropagationAllocation(
-        parentRemainingBefore: parentRemainingBefore < 0 ? 0 : parentRemainingBefore,
-        allocatedPerChild: 0,
-        parentRemainingAfter: parentRemainingBefore < 0 ? 0 : parentRemainingBefore,
-        totalTransferredOut: 0,
-      );
-    }
-
-    final totalParts = 1 + childCount;
-    final perChild = (parentRemainingBefore / totalParts).floorToDouble();
-    final transferred = perChild * childCount;
-    final parentAfter = parentRemainingBefore - transferred;
-
+    final safeBefore = parentRemainingBefore < 0 ? 0.0 : parentRemainingBefore;
     return PropagationAllocation(
-      parentRemainingBefore: parentRemainingBefore,
-      allocatedPerChild: perChild,
-      parentRemainingAfter: parentAfter,
-      totalTransferredOut: transferred,
+      parentRemainingBefore: safeBefore,
+      allocatedPerChild: 0,
+      parentRemainingAfter: safeBefore,
+      totalTransferredOut: 0,
     );
   }
 

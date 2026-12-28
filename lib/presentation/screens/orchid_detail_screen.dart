@@ -11,7 +11,6 @@ import '../../data/models/care_log.dart';
 import '../../data/models/cost_transaction.dart';
 import '../../data/models/orchid.dart';
 import '../../providers/app_provider.dart';
-import '../../services/cost_engine.dart';
 import '../../services/qr_barcode_service.dart';
 import '../widgets/care_log_dialog.dart';
 import '../widgets/cost_charts.dart';
@@ -247,12 +246,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
-          final cnt = int.tryParse(countCtrl.text) ?? 1;
           final rem = provider.remainingBaseCostForOrchid(parent.recordId);
-          final alloc = CostEngine.calculatePropagationAllocation(
-            parentRemainingBefore: rem,
-            childCount: cnt < 1 ? 1 : cnt,
-          );
           return AlertDialog(
             title: Text('Tách cây con từ ${parent.maCay}'),
             content: SingleChildScrollView(
@@ -295,8 +289,8 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'Mỗi cây con nhận: ${AppFormatters.formatVnd(alloc.allocatedPerChild)}\n'
-                      'Cây mẹ giữ lại: ${AppFormatters.formatVnd(alloc.parentRemainingAfter)}',
+                      'Giá vốn gốc mỗi cây con: 0 đ (không khấu trừ cây mẹ)\n'
+                      'Cây mẹ giữ nguyên: ${AppFormatters.formatVnd(rem)}',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -342,7 +336,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Đã tách cây con và phân bổ giá vốn thành công!'),
+            content: Text('Đã tách cây con thành công (giá vốn gốc cây con = 0 đ)!'),
             backgroundColor: AppTheme.primaryGreen,
           ),
         );
@@ -1028,7 +1022,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
                                 '• ${AppFormatters.formatDateDisplay(b.propagationDate)}: Tách ${b.childCount} cây con '
-                                '(Vốn trước tách ${AppFormatters.formatVnd(b.parentCostBefore)} → ${AppFormatters.formatVnd(b.allocatedPerPlant)}/cây)',
+                                '(Giá vốn cây con: ${AppFormatters.formatVnd(b.allocatedPerPlant)}/cây)',
                                 style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                               ),
                             ),
