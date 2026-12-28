@@ -417,6 +417,31 @@ class DatabaseHelper {
     });
   }
 
+
+  /// Đồng bộ lại cột ma_cay trên toàn bộ bảng con khi người dùng chỉnh sửa Mã cây của 1 hồ sơ
+  Future<void> updateMaCayAcrossRelatedTables(String orchidId, String newMaCay) async {
+    final db = await database;
+    final now = AppFormatters.nowUtcIso();
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        'UPDATE orchid_images SET ma_cay = ?, updated_at = ? WHERE orchid_id = ?',
+        [newMaCay, now, orchidId],
+      );
+      await txn.rawUpdate(
+        'UPDATE care_logs SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
+        [newMaCay, now, orchidId],
+      );
+      await txn.rawUpdate(
+        'UPDATE cost_transactions SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
+        [newMaCay, now, orchidId],
+      );
+      await txn.rawUpdate(
+        'UPDATE supply_usages SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
+        [newMaCay, now, orchidId],
+      );
+    });
+  }
+
   Future<void> softDeleteOrchid(String recordId) async {
     final orchid = await getOrchidById(recordId);
     if (orchid == null) return;

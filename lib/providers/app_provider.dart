@@ -177,8 +177,94 @@ class AppProvider extends ChangeNotifier {
         toDate: toDate,
       );
 
-  double remainingBaseCostForOrchid(String recordId) =>
-      CostEngine.calculateRemainingBaseCost(transactionsForOrchid(recordId));
+  double remainingBaseCostForOrchid(String recordId) {
+    final txs = transactionsForOrchid(recordId);
+    final hasBaseTx = txs.any((t) =>
+        !t.isDeleted &&
+        (t.txType == AppConstants.txInitialPurchase || t.txType == AppConstants.txParentAllocIn));
+    if (!hasBaseTx) {
+      final orchid = findOrchidById(recordId);
+      if (orchid != null && orchid.giaMua > 0) {
+        return orchid.giaMua;
+      }
+    }
+    return CostEngine.calculateRemainingBaseCost(txs);
+  }
+
+  /// Đảm bảo cây mẹ có giao dịch giá mua gốc trong sổ cái trước khi trừ phân bổ sang cây con
+  Future<void> _ensureParentBaseTxExists(Orchid parent, String now) async {
+    final txs = transactionsForOrchid(parent.recordId);
+    final hasBaseTx = txs.any((t) =>
+        !t.isDeleted &&
+        (t.txType == AppConstants.txInitialPurchase || t.txType == AppConstants.txParentAllocIn));
+    if (!hasBaseTx && parent.giaMua > 0) {
+      final dateStr = (parent.ngaySoHuu != null && parent.ngaySoHuu!.isNotEmpty)
+          ? parent.ngaySoHuu!
+          : AppFormatters.formatDateIso(DateTime.now());
+      await db.upsertCostTransaction(
+        CostTransaction(
+          txId: 'INIT_${parent.recordId}',
+          txDate: dateStr,
+          orchidId: parent.recordId,
+          maCay: parent.maCay,
+          txType: AppConstants.txInitialPurchase,
+          amount: parent.giaMua,
+          description: 'Tiền mua cây ban đầu',
+          refId: parent.recordId,
+          createdAt: parent.createdAt.isNotEmpty ? parent.createdAt : now,
+          updatedAt: now,
+        ),
+        enqueueSync: true,
+      );
+    }
+  }
+
+  /// Đồng bộ 1 khoản chi phí ban đầu (Mua cây / Chậu ban đầu / Móc ban đầu) vào sổ cái khi thêm hoặc chỉnh sửa
+  Future<void> _syncInitialCostTx({
+    required String txId,
+    required String txDate,
+    required String orchidId,
+    required String maCay,
+    required String txType,
+    required double amount,
+    required String description,
+    required String now,
+  }) async {
+    final existingList = _costTransactions.where((t) => t.txId == txId).toList();
+    final existing = existingList.isNotEmpty ? existingList.first : null;
+
+    if (amount > 0) {
+      await db.upsertCostTransaction(
+        CostTransaction(
+          txId: txId,
+          txDate: txDate,
+          orchidId: orchidId,
+          maCay: maCay,
+          txType: txType,
+          amount: amount,
+          description: description,
+          refId: orchidId,
+          isReversed: false,
+          reversedByTxId: null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+          version: (existing?.version ?? 0) + 1,
+          isDeleted: false,
+        ),
+        enqueueSync: true,
+      );
+    } else if (existing != null && !existing.isDeleted) {
+      await db.upsertCostTransaction(
+        existing.copyWith(
+          amount: 0,
+          isDeleted: true,
+          updatedAt: now,
+          version: existing.version + 1,
+        ),
+        enqueueSync: true,
+      );
+    }
+  }
 
   List<PropagationBatch> propagationHistoryForParent(String parentId) =>
       _propagationBatches.where((b) => b.parentOrchidId == parentId && !b.isDeleted).toList();
@@ -294,6 +380,8 @@ class AppProvider extends ChangeNotifier {
         ? orchid.ngaySoHuu!
         : AppFormatters.formatDateIso(DateTime.now());
 
+    final previousOrchid = isEdit ? findOrchidById(orchid.recordId) : null;
+
     String? avatarId = orchid.avatarImageId;
     if (avatarId == null && newImages.isNotEmpty) {
       final avatarImg = newImages.firstWhere((e) => e.isAvatar, orElse: () => newImages.first);
@@ -306,11 +394,20 @@ class AppProvider extends ChangeNotifier {
       version: isEdit ? orchid.version + 1 : 1,
     );
 
-    // Xử lý nhân giống tách cây con từ cây mẹ (chỉ thực hiện khi thêm mới có chọn tách từ cây mẹ)
-    if (!isEdit && allocateFromParent && orchid.parentId != null && orchid.parentId!.isNotEmpty) {
+    final alreadyAllocated = isEdit &&
+        previousOrchid != null &&
+        previousOrchid.propagationBatchId != null &&
+        previousOrchid.propagationBatchId!.isNotEmpty;
+
+    final shouldAllocateFromParent =
+        allocateFromParent && !alreadyAllocated && orchid.parentId != null && orchid.parentId!.isNotEmpty;
+
+    if (shouldAllocateFromParent) {
       final parent = findOrchidById(orchid.parentId);
       if (parent != null) {
-        final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
+        await _ensureParentBaseTxExists(parent, now);
+        await _ensureParentBaseTxExists(parent, now);
+    final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
         final count = propagationChildCount < 1 ? 1 : propagationChildCount;
         final alloc = CostEngine.calculatePropagationAllocation(
           parentRemainingBefore: parentRemBefore,
@@ -319,7 +416,6 @@ class AppProvider extends ChangeNotifier {
         final batchId = _uuid.v4();
         final propDate = orchid.propagationDate ?? txDate;
 
-        // Lưu lịch sử đợt nhân giống
         await db.upsertPropagationBatch(
           PropagationBatch(
             batchId: batchId,
@@ -335,7 +431,6 @@ class AppProvider extends ChangeNotifier {
           enqueueSync: true,
         );
 
-        // Ghi nhận giao dịch giảm giá vốn cho cây mẹ (không tính trùng)
         if (alloc.allocatedPerChild > 0) {
           await db.upsertCostTransaction(
             CostTransaction(
@@ -353,7 +448,6 @@ class AppProvider extends ChangeNotifier {
             enqueueSync: true,
           );
 
-          // Ghi nhận giao dịch nhận giá vốn cho cây con mới
           await db.upsertCostTransaction(
             CostTransaction(
               txId: _uuid.v4(),
@@ -371,68 +465,68 @@ class AppProvider extends ChangeNotifier {
           );
         }
 
-        toSave = toSave.copyWith(
-          allocatedParentCost: alloc.allocatedPerChild,
-          propagationDate: propDate,
-          propagationBatchId: batchId,
-        );
-      }
-    } else if (!isEdit && toSave.giaMua > 0) {
-      // Cây mua mới -> ghi nhận giao dịch INITIAL_PURCHASE
-      await db.upsertCostTransaction(
-        CostTransaction(
+        // Nếu trước đó cây này có tiền mua riêng thì xóa giao dịch mua ban đầu để tránh tính trùng
+        await _syncInitialCostTx(
           txId: 'INIT_${toSave.recordId}',
           txDate: txDate,
           orchidId: toSave.recordId,
           maCay: toSave.maCay,
           txType: AppConstants.txInitialPurchase,
-          amount: toSave.giaMua,
+          amount: 0,
           description: 'Tiền mua cây ban đầu',
-          refId: toSave.recordId,
-          createdAt: now,
-          updatedAt: now,
-        ),
-        enqueueSync: true,
+          now: now,
+        );
+
+        toSave = toSave.copyWith(
+          giaMua: 0,
+          allocatedParentCost: alloc.allocatedPerChild,
+          propagationDate: propDate,
+          propagationBatchId: batchId,
+        );
+      }
+    } else if (!alreadyAllocated) {
+      // Đồng bộ tiền mua cây ban đầu (áp dụng cho cả thêm mới và chỉnh sửa)
+      await _syncInitialCostTx(
+        txId: 'INIT_${toSave.recordId}',
+        txDate: txDate,
+        orchidId: toSave.recordId,
+        maCay: toSave.maCay,
+        txType: AppConstants.txInitialPurchase,
+        amount: toSave.giaMua,
+        description: 'Tiền mua cây ban đầu',
+        now: now,
       );
     }
 
-    // Ghi nhận tiền chậu ban đầu & tiền móc treo ban đầu khi thêm mới
-    if (!isEdit && toSave.initialPotCost > 0) {
-      await db.upsertCostTransaction(
-        CostTransaction(
-          txId: 'INITPOT_${toSave.recordId}',
-          txDate: txDate,
-          orchidId: toSave.recordId,
-          maCay: toSave.maCay,
-          txType: AppConstants.txInitialPot,
-          amount: toSave.initialPotCost,
-          description: 'Tiền chậu ban đầu',
-          refId: toSave.recordId,
-          createdAt: now,
-          updatedAt: now,
-        ),
-        enqueueSync: true,
-      );
-    }
-    if (!isEdit && toSave.initialHookCost > 0) {
-      await db.upsertCostTransaction(
-        CostTransaction(
-          txId: 'INITHOOK_${toSave.recordId}',
-          txDate: txDate,
-          orchidId: toSave.recordId,
-          maCay: toSave.maCay,
-          txType: AppConstants.txInitialHook,
-          amount: toSave.initialHookCost,
-          description: 'Tiền móc treo ban đầu',
-          refId: toSave.recordId,
-          createdAt: now,
-          updatedAt: now,
-        ),
-        enqueueSync: true,
-      );
-    }
+    // Đồng bộ tiền chậu ban đầu & tiền móc treo ban đầu (áp dụng cho cả thêm mới và chỉnh sửa)
+    await _syncInitialCostTx(
+      txId: 'INITPOT_${toSave.recordId}',
+      txDate: txDate,
+      orchidId: toSave.recordId,
+      maCay: toSave.maCay,
+      txType: AppConstants.txInitialPot,
+      amount: toSave.initialPotCost,
+      description: 'Tiền chậu ban đầu',
+      now: now,
+    );
+    await _syncInitialCostTx(
+      txId: 'INITHOOK_${toSave.recordId}',
+      txDate: txDate,
+      orchidId: toSave.recordId,
+      maCay: toSave.maCay,
+      txType: AppConstants.txInitialHook,
+      amount: toSave.initialHookCost,
+      description: 'Tiền móc treo ban đầu',
+      now: now,
+    );
 
     await db.upsertOrchid(toSave, enqueueSync: true);
+
+    // Nếu người dùng chỉnh sửa Mã cây -> đồng bộ ma_cay trên toàn bộ ảnh, lịch sử chăm sóc, giao dịch & xuất kho
+    if (isEdit && previousOrchid != null && previousOrchid.maCay != toSave.maCay) {
+      await db.updateMaCayAcrossRelatedTables(toSave.recordId, toSave.maCay);
+    }
+
     for (final img in newImages) {
       await db.upsertImage(img, enqueueSync: true, needsUpload: true);
     }
@@ -451,6 +545,7 @@ class AppProvider extends ChangeNotifier {
   }) async {
     if (childCount < 1) throw Exception('Số lượng cây con phải từ 1 trở lên.');
     final now = AppFormatters.nowUtcIso();
+    await _ensureParentBaseTxExists(parent, now);
     final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
     final alloc = CostEngine.calculatePropagationAllocation(
       parentRemainingBefore: parentRemBefore,
