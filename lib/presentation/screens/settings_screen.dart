@@ -26,7 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SnackBar(
           content: Text(
             uploadToDrive
-                ? 'Đã xuất Excel và sao lưu lên Google Drive (Backup/)!'
+                ? 'Đã xuất Excel và sao lưu lên Google Drive (Database/)!'
                 : 'Đã xuất file Excel thành công!',
           ),
           backgroundColor: AppTheme.primaryGreen,

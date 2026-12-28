@@ -8,18 +8,12 @@ class DriveWorkspace {
   final String rootFolderId;
   final String databaseFolderId;
   final String imagesFolderId;
-  final String qrFolderId;
-  final String barcodeFolderId;
-  final String backupFolderId;
   final String spreadsheetId;
 
   const DriveWorkspace({
     required this.rootFolderId,
     required this.databaseFolderId,
     required this.imagesFolderId,
-    required this.qrFolderId,
-    required this.barcodeFolderId,
-    required this.backupFolderId,
     required this.spreadsheetId,
   });
 }
@@ -42,7 +36,7 @@ class GoogleDriveService {
     String folderName, {
     String? parentId,
   }) async {
-    final safeName = folderName.replaceAll("'", r"\'");
+    final safeName = folderName.replaceAll("'", r"'");
     final parentQuery = parentId != null ? " and '$parentId' in parents" : " and 'root' in parents";
     final q = "mimeType = 'application/vnd.google-apps.folder' and name = '$safeName' and trashed = false$parentQuery";
 
@@ -66,7 +60,7 @@ class GoogleDriveService {
     String name,
     String parentFolderId,
   ) async {
-    final safeName = name.replaceAll("'", r"\'");
+    final safeName = name.replaceAll("'", r"'");
     final q =
         "mimeType = 'application/vnd.google-apps.spreadsheet' and name = '$safeName' and '$parentFolderId' in parents and trashed = false";
     final res = await api.files.list(q: q, spaces: 'drive', $fields: 'files(id, name)');
@@ -82,24 +76,21 @@ class GoogleDriveService {
     return created.id!;
   }
 
-  /// Khởi tạo toàn bộ cấu trúc thư mục chuẩn trên Google Drive cá nhân
+  /// Khởi tạo cấu trúc gọn gàng trên Google Drive:
+  /// LST_ORCHID_MANAGER/
+  ///   ├── Database/  (Chứa Google Sheets LST_Orchid_Database & file sao lưu Excel)
+  ///   └── Images/    (Chứa thư mục hình ảnh từng cây lan)
   Future<DriveWorkspace> ensureWorkspace() async {
     final api = await _getDriveApi();
     final rootId = await _findOrCreateFolder(api, AppConstants.driveRootFolder);
     final dbFolderId = await _findOrCreateFolder(api, AppConstants.driveDatabaseFolder, parentId: rootId);
     final imagesFolderId = await _findOrCreateFolder(api, AppConstants.driveImagesFolder, parentId: rootId);
-    final qrFolderId = await _findOrCreateFolder(api, AppConstants.driveQrFolder, parentId: rootId);
-    final barcodeFolderId = await _findOrCreateFolder(api, AppConstants.driveBarcodeFolder, parentId: rootId);
-    final backupFolderId = await _findOrCreateFolder(api, AppConstants.driveBackupFolder, parentId: rootId);
     final spreadsheetId = await _findOrCreateSpreadsheet(api, AppConstants.spreadsheetName, dbFolderId);
 
     return DriveWorkspace(
       rootFolderId: rootId,
       databaseFolderId: dbFolderId,
       imagesFolderId: imagesFolderId,
-      qrFolderId: qrFolderId,
-      barcodeFolderId: barcodeFolderId,
-      backupFolderId: backupFolderId,
       spreadsheetId: spreadsheetId,
     );
   }
@@ -137,7 +128,7 @@ class GoogleDriveService {
     required String mimeType,
   }) async {
     final api = await _getDriveApi();
-    final safeName = fileName.replaceAll("'", r"\'");
+    final safeName = fileName.replaceAll("'", r"'");
     final q = "name = '$safeName' and '$parentFolderId' in parents and trashed = false";
     final existing = await api.files.list(q: q, spaces: 'drive', $fields: 'files(id)');
 

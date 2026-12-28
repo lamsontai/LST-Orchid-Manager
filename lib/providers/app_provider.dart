@@ -40,7 +40,7 @@ class AppProvider extends ChangeNotifier {
   AppProvider() {
     driveService = GoogleDriveService(authService);
     sheetsService = GoogleSheetsService(authService);
-    syncService = SyncService(db, driveService, sheetsService, imageService, qrBarcodeService);
+    syncService = SyncService(db, driveService, sheetsService, imageService);
     backupService = BackupService(db, driveService);
   }
 
@@ -176,19 +176,31 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sinh mã cây tiếp theo theo đúng tiền tố 3 ký tự (VD: HDP-000002, DRO-000002)
-  Future<String> generateNextOrchidCode({String prefix = AppConstants.defaultOrchidPrefix}) async {
+  /// Sinh số thứ tự mã cây tiếp theo (không có tiền tố và số 0 đầu) theo đúng tiền tố 3 ký tự
+  Future<int> generateNextOrchidNumber({String prefix = AppConstants.defaultOrchidPrefix}) async {
     final all = await db.getAllOrchids(includeDeleted: true);
-    return CodeGenerator.generateNextOrchidCode(all.map((o) => o.maCay), prefix: prefix);
+    return CodeGenerator.generateNextOrchidNumber(all.map((o) => o.maCay), prefix: prefix);
   }
 
-  /// Sinh mã chậu tiếp theo (tính trên toàn bộ hoặc riêng mã cây đều đảm bảo duy nhất)
-  Future<String> generateNextPotCode({String? forMaCay}) async {
+  /// Sinh mã cây đầy đủ tiếp theo theo đúng tiền tố 3 ký tự (VD: HDP-000002)
+  Future<String> generateNextOrchidCode({String prefix = AppConstants.defaultOrchidPrefix}) async {
+    final nextNum = await generateNextOrchidNumber(prefix: prefix);
+    return CodeGenerator.formatOrchidCode(prefix, nextNum.toString());
+  }
+
+  /// Sinh số thứ tự mã chậu tiếp theo (không có chữ CH và số 0 đầu) cho từng mã cây / từng loại
+  Future<int> generateNextPotNumber({String? forMaCay}) async {
     final all = await db.getAllOrchids(includeDeleted: true);
     final codes = (forMaCay != null && forMaCay.trim().isNotEmpty)
         ? all.where((o) => o.maCay.toUpperCase() == forMaCay.trim().toUpperCase()).map((o) => o.maChau)
         : all.map((o) => o.maChau);
-    return CodeGenerator.generateNextPotCode(codes);
+    return CodeGenerator.generateNextPotNumber(codes);
+  }
+
+  /// Sinh mã chậu đầy đủ tiếp theo định dạng CH-000001 (6 chữ số)
+  Future<String> generateNextPotCode({String? forMaCay}) async {
+    final nextNum = await generateNextPotNumber(forMaCay: forMaCay);
+    return CodeGenerator.formatPotCode(nextNum.toString());
   }
 
   Future<bool> isDuplicateCodeAndPot(String maCay, String maChau, {String? excludeRecordId}) {

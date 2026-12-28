@@ -3,14 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import '../core/constants/app_constants.dart';
-import '../core/utils/code_generator.dart';
 import '../core/utils/formatters.dart';
 import '../data/local/database_helper.dart';
 import '../data/models/orchid.dart';
 import '../data/remote/google_drive_service.dart';
 import '../data/remote/google_sheets_service.dart';
 import 'image_service.dart';
-import 'qr_barcode_service.dart';
 
 class SyncResult {
   final bool success;
@@ -35,14 +33,12 @@ class SyncService {
   final GoogleDriveService _driveService;
   final GoogleSheetsService _sheetsService;
   final ImageService _imageService;
-  final QrBarcodeService _qrService;
 
   SyncService(
     this._db,
     this._driveService,
     this._sheetsService,
     this._imageService,
-    this._qrService,
   );
 
   Future<bool> hasInternet() async {
@@ -50,7 +46,7 @@ class SyncService {
     return results.any((r) => r != ConnectivityResult.none);
   }
 
-  /// Đồng bộ hai chiều có kiểm soát giữa SQLite cục bộ và Google Drive / Google Sheets
+  /// Đồng bộ hai chiều có kiểm soát giữa SQLite cục bộ và Google Drive (2 thư mục: Database & Images)
   Future<SyncResult> syncNow() async {
     if (!await hasInternet()) {
       return const SyncResult(
@@ -69,7 +65,7 @@ class SyncService {
       int conflicts = 0;
       final conflictLogs = <Map<String, dynamic>>[];
 
-      // 1. Tải lên ảnh mới chưa có trên Drive
+      // 1. Tải lên ảnh mới chưa có trên Drive (vào thư mục Images/<MaCay>/)
       final localImages = await _db.getAllImages(includeDeleted: true);
       for (final img in localImages) {
         if (!img.isDeleted &&
@@ -93,7 +89,7 @@ class SyncService {
         }
       }
 
-      // 2. Đồng bộ bảng Orchids theo recordId (cho phép 1 mã cây có nhiều chậu độc lập)
+      // 2. Đồng bộ bảng Orchids theo recordId
       final remoteOrchids = await _sheetsService.fetchOrchids(workspace.spreadsheetId);
       final localOrchidsList = await _db.getAllOrchids(includeDeleted: true);
       final localOrchids = {for (final o in localOrchidsList) o.recordId: o};
@@ -109,16 +105,6 @@ class SyncService {
             sheetName: AppConstants.sheetOrchids,
             rowValues: local.toSheetRow(),
           );
-          if (!local.isDeleted) {
-            final qrBytes = await _qrService.generateQrPngBytes(local.qrCodeValue);
-            final safeQrName = CodeGenerator.safeFileName('${local.maCay}_${local.maChau}_QR');
-            await _driveService.uploadBytes(
-              parentFolderId: workspace.qrFolderId,
-              fileName: '$safeQrName.png',
-              bytes: qrBytes,
-              mimeType: 'image/png',
-            );
-          }
           pushed++;
         } else if (local == null && remoteEntry != null) {
           await _db.upsertOrchid(remoteEntry.data, enqueueSync: false);
@@ -251,12 +237,12 @@ class SyncService {
         }
       }
 
-      // 5. Lưu log dự phòng nếu có xung đột
+      // 5. Lưu log dự phòng nếu có xung đột vào thư mục Database/
       if (conflictLogs.isNotEmpty) {
         final jsonBytes = Uint8List.fromList(utf8.encode(jsonEncode(conflictLogs)));
         final stamp = DateTime.now().millisecondsSinceEpoch;
         await _driveService.uploadBytes(
-          parentFolderId: workspace.backupFolderId,
+          parentFolderId: workspace.databaseFolderId,
           fileName: 'Conflict_Log_$stamp.json',
           bytes: jsonBytes,
           mimeType: 'application/json',

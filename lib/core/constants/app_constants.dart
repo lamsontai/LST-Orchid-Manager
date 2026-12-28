@@ -1,15 +1,12 @@
 class AppConstants {
   static const String appName = 'LST ORCHID MANAGER';
-  static const String appVersion = 'V1.3.1';
+  static const String appVersion = 'V1.4.0';
   static const String galleryAlbumName = 'LST_Orchid_Manager';
 
-  // Google Drive Structure
+  // Google Drive Structure: 1 thư mục gốc của App chứa đúng 2 thư mục con (Database & Images)
   static const String driveRootFolder = 'LST_ORCHID_MANAGER';
   static const String driveDatabaseFolder = 'Database';
   static const String driveImagesFolder = 'Images';
-  static const String driveQrFolder = 'QR_Codes';
-  static const String driveBarcodeFolder = 'Barcode';
-  static const String driveBackupFolder = 'Backup';
   static const String spreadsheetName = 'LST_Orchid_Database';
 
   // Sheet Names
@@ -18,11 +15,11 @@ class AppConstants {
   static const String sheetCareLogs = 'Care_Logs';
   static const String sheetMetadata = 'App_Metadata';
 
-  // Code defaults
+  // Code defaults (Mã cây: 3 ký tự + '-' + 6 chữ số; Mã chậu: CH- + 6 chữ số)
   static const String defaultOrchidPrefix = 'HDP';
   static const int orchidCodeDigits = 6;
   static const String potCodePrefix = 'CH-';
-  static const int potCodeDigits = 3;
+  static const int potCodeDigits = 6;
 
   // Gợi ý tiền tố mặc định (3 ký tự)
   static const Map<String, String> defaultPrefixHints = {

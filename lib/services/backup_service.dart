@@ -104,7 +104,7 @@ class BackupService {
     if (uploadToDrive) {
       final workspace = await _driveService.ensureWorkspace();
       await _driveService.uploadBytes(
-        parentFolderId: workspace.backupFolderId,
+        parentFolderId: workspace.databaseFolderId,
         fileName: fileName,
         bytes: Uint8List.fromList(bytes),
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

@@ -27,8 +27,13 @@ enum LabelSizeOption {
 }
 
 class QrBarcodeService {
-  /// Sinh ảnh QR Code dạng PNG nền trắng sắc nét kèm viền trắng chuẩn quét mã
-  Future<Uint8List> generateQrPngBytes(String qrData, {double size = 600}) async {
+  /// Sinh ảnh QR Code dạng PNG nền trắng sắc nét kèm thông tin Mã cây và Mã chậu bên dưới
+  Future<Uint8List> generateQrPngBytes(
+    String qrData, {
+    String? maCay,
+    String? maChau,
+    double size = 600,
+  }) async {
     final painter = QrPainter(
       data: qrData,
       version: QrVersions.auto,
@@ -43,62 +48,145 @@ class QrBarcodeService {
       ),
     );
 
-    final int pixelSize = size.toInt();
-    final double padding = size * 0.1;
+    final bool hasCaption = (maCay != null && maCay.isNotEmpty) || (maChau != null && maChau.isNotEmpty);
+    final double padding = size * 0.08;
     final double qrDrawSize = size - (padding * 2);
+    final double captionHeight = hasCaption ? 120.0 : 0.0;
+    final double totalHeight = size + captionHeight;
 
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size, size));
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size, totalHeight));
 
+    // Nền trắng đặc
     final bgPaint = Paint()..color = const Color(0xFFFFFFFF);
-    canvas.drawRect(Rect.fromLTWH(0, 0, size, size), bgPaint);
+    canvas.drawRect(Rect.fromLTWH(0, 0, size, totalHeight), bgPaint);
 
+    // Vẽ mã QR
     canvas.save();
     canvas.translate(padding, padding);
     painter.paint(canvas, Size(qrDrawSize, qrDrawSize));
     canvas.restore();
 
+    // Vẽ thông tin Mã cây và Mã chậu bên dưới mã QR
+    if (hasCaption) {
+      double currentY = size - (padding * 0.25);
+
+      if (maCay != null && maCay.isNotEmpty) {
+        final tp1 = TextPainter(
+          text: TextSpan(
+            text: 'Mã cây: $maCay',
+            style: const TextStyle(
+              color: Color(0xFF1B5E20),
+              fontSize: 34,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          textDirection: ui.TextDirection.ltr,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: size - 32);
+        tp1.paint(canvas, Offset((size - tp1.width) / 2, currentY));
+        currentY += tp1.height + 8;
+      }
+
+      if (maChau != null && maChau.isNotEmpty) {
+        final tp2 = TextPainter(
+          text: TextSpan(
+            text: 'Mã chậu: $maChau',
+            style: const TextStyle(
+              color: Color(0xFF1C2B1E),
+              fontSize: 30,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: ui.TextDirection.ltr,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: size - 32);
+        tp2.paint(canvas, Offset((size - tp2.width) / 2, currentY));
+      }
+    }
+
     final picture = recorder.endRecording();
-    final image = await picture.toImage(pixelSize, pixelSize);
+    final image = await picture.toImage(size.toInt(), totalHeight.toInt());
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     return byteData!.buffer.asUint8List();
   }
 
-  /// Tạo file QR PNG trong bộ nhớ ứng dụng
-  Future<File> saveQrPngToFile(String qrData, String fileBaseName) async {
-    final bytes = await generateQrPngBytes(qrData);
+  /// Tạo file QR PNG trong bộ nhớ ứng dụng (có kèm Mã cây & Mã chậu bên dưới)
+  Future<File> saveQrPngToFile(Orchid orchid) async {
+    final bytes = await generateQrPngBytes(
+      orchid.qrCodeValue,
+      maCay: orchid.maCay,
+      maChau: orchid.maChau,
+    );
     final dir = await getApplicationDocumentsDirectory();
     final qrDir = Directory(p.join(dir.path, 'qr_codes'));
     if (!await qrDir.exists()) {
       await qrDir.create(recursive: true);
     }
-    final safeName = CodeGenerator.safeFileName(fileBaseName);
+    final safeName = CodeGenerator.safeFileName('${orchid.maCay}_${orchid.maChau}');
     final file = File(p.join(qrDir.path, '${safeName}_QR.png'));
     await file.writeAsBytes(bytes, flush: true);
     return file;
   }
 
-  /// Tạo file Barcode Code 128 PNG nền trắng
-  Future<File> saveBarcodePngToFile(String barcodeData, String fileBaseName) async {
+  /// Tạo file Barcode Code 128 PNG nền trắng kèm Mã cây và Mã chậu bên dưới
+  Future<File> saveBarcodePngToFile(Orchid orchid) async {
+    pw.Font? regularFont;
+    pw.Font? boldFont;
+    bool useUnicode = true;
+
+    try {
+      regularFont = await PdfGoogleFonts.robotoRegular();
+      boldFont = await PdfGoogleFonts.robotoBold();
+    } catch (_) {
+      useUnicode = false;
+    }
+
+    String safeText(String input) => useUnicode ? input : AppFormatters.removeDiacritics(input);
+
     final doc = pw.Document();
     doc.addPage(
       pw.Page(
-        pageFormat: const PdfPageFormat(280, 120, marginAll: 14),
+        pageFormat: const PdfPageFormat(300, 155, marginAll: 14),
         build: (ctx) => pw.Container(
           color: PdfColors.white,
           alignment: pw.Alignment.center,
-          child: pw.BarcodeWidget(
-            barcode: pw.Barcode.code128(),
-            data: barcodeData,
-            width: 240,
-            height: 70,
-            drawText: true,
+          child: pw.Column(
+            mainAxisAlignment: pw.MainAxisAlignment.center,
+            children: [
+              pw.BarcodeWidget(
+                barcode: pw.Barcode.code128(),
+                data: orchid.qrCodeValue,
+                width: 260,
+                height: 68,
+                drawText: false,
+              ),
+              pw.SizedBox(height: 8),
+              pw.Text(
+                safeText('Mã cây: ${orchid.maCay}'),
+                style: pw.TextStyle(
+                  font: boldFont,
+                  fontSize: 12,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColors.green900,
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Text(
+                safeText('Mã chậu: ${orchid.maChau}'),
+                style: pw.TextStyle(
+                  font: regularFont,
+                  fontSize: 11,
+                  color: PdfColors.black,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
     final pdfBytes = await doc.save();
-    final raster = await Printing.raster(pdfBytes, pages: [0], dpi: 220).first;
+    final raster = await Printing.raster(pdfBytes, pages: [0], dpi: 240).first;
     final pngBytes = await raster.toPng();
 
     final dir = await getApplicationDocumentsDirectory();
@@ -106,7 +194,7 @@ class QrBarcodeService {
     if (!await bcDir.exists()) {
       await bcDir.create(recursive: true);
     }
-    final safeName = CodeGenerator.safeFileName(fileBaseName);
+    final safeName = CodeGenerator.safeFileName('${orchid.maCay}_${orchid.maChau}');
     final file = File(p.join(bcDir.path, '${safeName}_BC.png'));
     await file.writeAsBytes(pngBytes, flush: true);
     return file;
@@ -123,20 +211,20 @@ class QrBarcodeService {
   }
 
   /// Lưu trực tiếp ảnh QR PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
-  Future<File> saveQrToGallery(String qrData, String fileBaseName) async {
-    final file = await saveQrPngToFile(qrData, fileBaseName);
+  Future<File> saveQrToGallery(Orchid orchid) async {
+    final file = await saveQrPngToFile(orchid);
     await _putFileInAndroidGallery(file);
     return file;
   }
 
   /// Lưu trực tiếp ảnh Barcode PNG vào Thư viện ảnh (Gallery) trong album LST_Orchid_Manager
-  Future<File> saveBarcodeToGallery(String barcodeData, String fileBaseName) async {
-    final file = await saveBarcodePngToFile(barcodeData, fileBaseName);
+  Future<File> saveBarcodeToGallery(Orchid orchid) async {
+    final file = await saveBarcodePngToFile(orchid);
     await _putFileInAndroidGallery(file);
     return file;
   }
 
-  /// Tạo PDF tem nhãn chứa QR Code, Mã cây, Tên cây, Mã chậu và mở hộp thoại in Android
+  /// Tạo PDF tem nhãn chứa QR Code / Barcode và hiển thị rõ Mã cây + Mã chậu bên dưới
   Future<void> printOrchidLabel({
     required Orchid orchid,
     required LabelSizeOption sizeOption,
@@ -165,7 +253,7 @@ class QrBarcodeService {
           );
 
     pw.Widget buildLabelCard(double width, double height) {
-      final qrSide = (height * 0.72).clamp(45.0, 95.0);
+      final qrSide = (height * 0.56).clamp(38.0, 82.0);
       return pw.Container(
         width: width,
         height: height,
@@ -174,60 +262,74 @@ class QrBarcodeService {
           border: pw.Border.all(color: PdfColors.green900, width: 0.8),
           borderRadius: pw.BorderRadius.circular(4),
         ),
-        child: pw.Row(
+        child: pw.Column(
+          mainAxisAlignment: pw.MainAxisAlignment.center,
           crossAxisAlignment: pw.CrossAxisAlignment.center,
           children: [
-            pw.BarcodeWidget(
-              barcode: pw.Barcode.qrCode(),
-              data: orchid.qrCodeValue,
-              width: qrSide,
-              height: qrSide,
+            pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: orchid.qrCodeValue,
+                  width: qrSide,
+                  height: qrSide,
+                ),
+                pw.SizedBox(width: 6),
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    mainAxisAlignment: pw.MainAxisAlignment.center,
+                    children: [
+                      pw.Text(
+                        safeText(orchid.tenCay),
+                        maxLines: 2,
+                        overflow: pw.TextOverflow.clip,
+                        style: pw.TextStyle(
+                          font: boldFont,
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                      if (includeBarcode) ...[
+                        pw.SizedBox(height: 4),
+                        pw.BarcodeWidget(
+                          barcode: pw.Barcode.code128(),
+                          data: orchid.qrCodeValue,
+                          width: width * 0.52,
+                          height: 18,
+                          drawText: false,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
             ),
-            pw.SizedBox(width: 6),
-            pw.Expanded(
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                mainAxisAlignment: pw.MainAxisAlignment.center,
-                children: [
-                  pw.Text(
-                    orchid.maCay,
-                    style: pw.TextStyle(
-                      font: boldFont,
-                      fontSize: 10.5,
-                      fontWeight: pw.FontWeight.bold,
-                      color: PdfColors.green900,
-                    ),
+            pw.SizedBox(height: 4),
+            pw.Divider(height: 1, thickness: 0.4, color: PdfColors.grey400),
+            pw.SizedBox(height: 3),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  safeText('Mã cây: ${orchid.maCay}'),
+                  style: pw.TextStyle(
+                    font: boldFont,
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.green900,
                   ),
-                  pw.SizedBox(height: 2),
-                  pw.Text(
-                    safeText(orchid.tenCay),
-                    maxLines: 2,
-                    overflow: pw.TextOverflow.clip,
-                    style: pw.TextStyle(
-                      font: boldFont,
-                      fontSize: 8.5,
-                    ),
+                ),
+                pw.Text(
+                  safeText('Mã chậu: ${orchid.maChau}'),
+                  style: pw.TextStyle(
+                    font: regularFont,
+                    fontSize: 8,
+                    color: PdfColors.black,
                   ),
-                  pw.SizedBox(height: 2),
-                  pw.Text(
-                    'Chau: ${safeText(orchid.maChau)}',
-                    style: pw.TextStyle(
-                      font: regularFont,
-                      fontSize: 8,
-                    ),
-                  ),
-                  if (includeBarcode) ...[
-                    pw.SizedBox(height: 3),
-                    pw.BarcodeWidget(
-                      barcode: pw.Barcode.code128(),
-                      data: orchid.qrCodeValue,
-                      width: 90,
-                      height: 18,
-                      drawText: false,
-                    ),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           ],
         ),
@@ -247,7 +349,7 @@ class QrBarcodeService {
                 style: pw.TextStyle(font: boldFont, fontSize: 12, color: PdfColors.green900),
               ),
               pw.SizedBox(height: 10),
-              buildLabelCard(75 * PdfPageFormat.mm, 42 * PdfPageFormat.mm),
+              buildLabelCard(82 * PdfPageFormat.mm, 48 * PdfPageFormat.mm),
             ],
           ),
         ),

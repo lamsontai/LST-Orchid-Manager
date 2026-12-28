@@ -177,14 +177,13 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
     }
   }
 
-  /// Lưu trực tiếp PNG QR / Barcode vào Thư viện ảnh Android (kèm nút chia sẻ nhanh)
+  /// Lưu trực tiếp PNG QR / Barcode (có sẵn Mã cây & Mã chậu bên dưới) vào Thư viện ảnh Android
   Future<void> _saveCodeToGallery(Orchid orchid, {required bool isBarcode}) async {
     final provider = context.read<AppProvider>();
-    final baseName = '${orchid.maCay}_${orchid.maChau}';
     try {
       final file = isBarcode
-          ? await provider.qrBarcodeService.saveBarcodeToGallery(orchid.qrCodeValue, baseName)
-          : await provider.qrBarcodeService.saveQrToGallery(orchid.qrCodeValue, baseName);
+          ? await provider.qrBarcodeService.saveBarcodeToGallery(orchid)
+          : await provider.qrBarcodeService.saveQrToGallery(orchid);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -515,22 +514,35 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
             const SizedBox(height: 12),
           ],
 
-          // Thông tin chi tiết
+          // Thông tin hồ sơ đầy đủ (hiển thị tất cả các trường đã nhập)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Thông tin hồ sơ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  const Text('Thông tin hồ sơ đầy đủ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const Divider(),
-                  _InfoRow('Nguồn gốc', orchid.nguonGoc.isEmpty ? 'Chưa cập nhật' : orchid.nguonGoc),
-                  _InfoRow('Ngày sở hữu', AppFormatters.formatDateDisplay(orchid.ngaySoHuu)),
-                  _InfoRow('Giá mua', AppFormatters.formatCurrency(orchid.giaMua)),
+                  _InfoRow('Mã cây', orchid.maCay),
+                  _InfoRow('Mã chậu', orchid.maChau),
+                  _InfoRow('Tên giống lan', orchid.tenCay),
+                  _InfoRow('Tình trạng', orchid.tinhTrang),
                   _InfoRow('Màu hoa', orchid.mauHoa.isEmpty ? 'Chưa cập nhật' : orchid.mauHoa),
+                  _InfoRow(
+                    'Mối quan hệ',
+                    parent != null
+                        ? 'Con của ${parent.maCay} (${parent.maChau}) - ${parent.tenCay}'
+                        : 'Không có (Cây gốc độc lập)',
+                  ),
+                  _InfoRow('Ngày sở hữu', AppFormatters.formatDateDisplay(orchid.ngaySoHuu)),
                   _InfoRow('Ngày nở hoa', AppFormatters.formatDateDisplay(orchid.ngayNoHoa)),
+                  _InfoRow('Nguồn gốc', orchid.nguonGoc.isEmpty ? 'Chưa cập nhật' : orchid.nguonGoc),
+                  _InfoRow('Giá mua', AppFormatters.formatCurrency(orchid.giaMua)),
                   _InfoRow('Vị trí đặt chậu', orchid.viTri.isEmpty ? 'Chưa cập nhật' : orchid.viTri),
                   _InfoRow('Ghi chú', orchid.ghiChu.isEmpty ? 'Không có' : orchid.ghiChu),
+                  _InfoRow('Mã QR / Barcode', orchid.qrCodeValue),
+                  _InfoRow('Ngày tạo hồ sơ', AppFormatters.formatDateTimeDisplay(orchid.createdAt)),
+                  _InfoRow('Cập nhật gần nhất', AppFormatters.formatDateTimeDisplay(orchid.updatedAt)),
                 ],
               ),
             ),
@@ -552,13 +564,27 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                     size: 165,
                     backgroundColor: Colors.white,
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Mã cây: ${orchid.maCay}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: AppTheme.primaryGreen),
+                  ),
+                  Text(
+                    'Mã chậu: ${orchid.maChau}',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: AppTheme.textDark),
+                  ),
+                  const SizedBox(height: 14),
                   BarcodeWidget(
                     barcode: Barcode.code128(),
                     data: orchid.qrCodeValue,
                     width: 240,
                     height: 62,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    drawText: false,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Mã cây: ${orchid.maCay}  |  Mã chậu: ${orchid.maChau}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textDark),
                   ),
                   const SizedBox(height: 14),
                   Wrap(
