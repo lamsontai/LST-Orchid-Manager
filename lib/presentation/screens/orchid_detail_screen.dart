@@ -295,8 +295,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'Mỗi cây con nhận: ${AppFormatters.formatVnd(alloc.allocatedPerChild)}
-'
+                      'Mỗi cây con nhận: ${AppFormatters.formatVnd(alloc.allocatedPerChild)}\n'
                       'Cây mẹ giữ lại: ${AppFormatters.formatVnd(alloc.parentRemainingAfter)}',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                     ),
@@ -452,8 +451,7 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
       builder: (_) => AlertDialog(
         title: const Text('Hủy bằng giao dịch đảo'),
         content: Text(
-          'Hủy giao dịch "${AppConstants.txTypeLabel(tx.txType)}" (${AppFormatters.formatVnd(tx.amount)})?
-'
+          'Hủy giao dịch "${AppConstants.txTypeLabel(tx.txType)}" (${AppFormatters.formatVnd(tx.amount)})?\n'
           'Hệ thống sẽ tạo 1 giao dịch đảo giá trị âm (và tự hoàn kho FIFO nếu là phân bón/thuốc) mà không xóa lịch sử.',
         ),
         actions: [

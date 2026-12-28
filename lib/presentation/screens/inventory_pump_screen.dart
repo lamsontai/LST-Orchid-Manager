@@ -659,8 +659,7 @@ class _InventoryPumpScreenState extends State<InventoryPumpScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5)),
                 subtitle: Text(
                   'Tồn: ${AppFormatters.formatQty(stock)} ${item.unit} (${AppFormatters.formatVnd(stockVal)})'
-                  '${item.activeIngredient.isNotEmpty ? "
-Hoạt chất: ${item.activeIngredient}" : ""}',
+                  '${item.activeIngredient.isNotEmpty ? "\nHoạt chất: ${item.activeIngredient}" : ""}',
                   style: const TextStyle(fontSize: 12.5),
                 ),
                 childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
@@ -832,8 +831,7 @@ Hoạt chất: ${item.activeIngredient}" : ""}',
                       title: Text('${c.pumpName} • ${c.powerWatts.toStringAsFixed(0)}W × ${c.minutesPerDay.toStringAsFixed(0)} phút/ngày',
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                       subtitle: Text(
-                        'Áp dụng từ: ${AppFormatters.formatDateDisplay(c.effectiveFrom)} • Giá: ${AppFormatters.formatVnd(c.unitPriceKwh)}/kWh
-'
+                        'Áp dụng từ: ${AppFormatters.formatDateDisplay(c.effectiveFrom)} • Giá: ${AppFormatters.formatVnd(c.unitPriceKwh)}/kWh\n'
                         'Ước tính: ${c.dailyKwh.toStringAsFixed(3)} kWh/ngày (${AppFormatters.formatVndDecimal(c.dailyCost)}/ngày)',
                         style: const TextStyle(fontSize: 11.5),
                       ),
