@@ -187,6 +187,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 12),
 
+          // Nhật ký đồng bộ Google Drive
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Nhật ký đồng bộ gần đây',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  const Divider(),
+                  if (provider.syncHistory.isEmpty)
+                    const Text('Chưa có lịch sử đồng bộ.', style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5))
+                  else
+                    ...provider.syncHistory.take(8).map((entry) {
+                      final ok = entry['ok'] == true;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          ok ? Icons.check_circle_outline : Icons.error_outline,
+                          color: ok ? AppTheme.primaryGreen : Colors.red.shade700,
+                          size: 20,
+                        ),
+                        title: Text(
+                          AppFormatters.formatDateTimeDisplay(entry['time']?.toString()),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          (entry['msg'] ?? '').toString(),
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
           // Thông tin ứng dụng
           const Card(
             child: ListTile(

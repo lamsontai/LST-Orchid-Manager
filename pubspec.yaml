@@ -1,7 +1,7 @@
 name: lst_orchid_manager
 description: "LST ORCHID MANAGER - Ứng dụng quản lý bộ sưu tập hoa lan cá nhân trên Android."
 publish_to: 'none'
-version: 1.4.0+6
+version: 2.0.0+7
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

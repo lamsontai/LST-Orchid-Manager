@@ -14,6 +14,11 @@ class Orchid {
   final String ghiChu;
   final String qrCodeValue;
   final String? parentId;
+  final double initialPotCost;
+  final double initialHookCost;
+  final double allocatedParentCost;
+  final String? propagationDate;
+  final String? propagationBatchId;
   final String createdAt;
   final String updatedAt;
   final int version;
@@ -35,6 +40,11 @@ class Orchid {
     this.ghiChu = '',
     required this.qrCodeValue,
     this.parentId,
+    this.initialPotCost = 0,
+    this.initialHookCost = 0,
+    this.allocatedParentCost = 0,
+    this.propagationDate,
+    this.propagationBatchId,
     required this.createdAt,
     required this.updatedAt,
     this.version = 1,
@@ -42,6 +52,8 @@ class Orchid {
   });
 
   String get displayCodeAndPot => '$maCay • $maChau';
+
+  bool get isActiveForElectricity => !isDeleted && tinhTrang != 'Đã chia sẻ / Chết';
 
   Orchid copyWith({
     String? recordId,
@@ -61,6 +73,11 @@ class Orchid {
     String? qrCodeValue,
     String? parentId,
     bool clearParent = false,
+    double? initialPotCost,
+    double? initialHookCost,
+    double? allocatedParentCost,
+    String? propagationDate,
+    String? propagationBatchId,
     String? createdAt,
     String? updatedAt,
     int? version,
@@ -82,6 +99,11 @@ class Orchid {
       ghiChu: ghiChu ?? this.ghiChu,
       qrCodeValue: qrCodeValue ?? this.qrCodeValue,
       parentId: clearParent ? null : (parentId ?? this.parentId),
+      initialPotCost: initialPotCost ?? this.initialPotCost,
+      initialHookCost: initialHookCost ?? this.initialHookCost,
+      allocatedParentCost: allocatedParentCost ?? this.allocatedParentCost,
+      propagationDate: propagationDate ?? this.propagationDate,
+      propagationBatchId: propagationBatchId ?? this.propagationBatchId,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       version: version ?? this.version,
@@ -106,6 +128,11 @@ class Orchid {
       'ghi_chu': ghiChu,
       'qr_code_value': qrCodeValue,
       'parent_id': parentId,
+      'initial_pot_cost': initialPotCost,
+      'initial_hook_cost': initialHookCost,
+      'allocated_parent_cost': allocatedParentCost,
+      'propagation_date': propagationDate,
+      'propagation_batch_id': propagationBatchId,
       'created_at': createdAt,
       'updated_at': updatedAt,
       'version': version,
@@ -113,10 +140,18 @@ class Orchid {
     };
   }
 
+  static double _toDouble(dynamic val) {
+    if (val == null) return 0;
+    if (val is num) return val.toDouble();
+    return double.tryParse(val.toString()) ?? 0;
+  }
+
   factory Orchid.fromMap(Map<String, dynamic> map) {
     final ma = (map['ma_cay'] ?? '').toString();
     final recId = (map['record_id'] ?? '').toString().trim();
     final parent = map['parent_id']?.toString().trim();
+    final propDate = map['propagation_date']?.toString().trim();
+    final propBatch = map['propagation_batch_id']?.toString().trim();
     return Orchid(
       recordId: recId.isEmpty ? ma : recId,
       maCay: ma,
@@ -125,9 +160,7 @@ class Orchid {
       avatarImageId: map['avatar_image_id']?.toString(),
       ngaySoHuu: map['ngay_so_huu']?.toString(),
       nguonGoc: (map['nguon_goc'] ?? '').toString(),
-      giaMua: (map['gia_mua'] is num)
-          ? (map['gia_mua'] as num).toDouble()
-          : double.tryParse((map['gia_mua'] ?? '0').toString()) ?? 0,
+      giaMua: _toDouble(map['gia_mua']),
       mauHoa: (map['mau_hoa'] ?? '').toString(),
       ngayNoHoa: map['ngay_no_hoa']?.toString(),
       viTri: (map['vi_tri'] ?? '').toString(),
@@ -135,6 +168,11 @@ class Orchid {
       ghiChu: (map['ghi_chu'] ?? '').toString(),
       qrCodeValue: (map['qr_code_value'] ?? ma).toString(),
       parentId: (parent == null || parent.isEmpty) ? null : parent,
+      initialPotCost: _toDouble(map['initial_pot_cost']),
+      initialHookCost: _toDouble(map['initial_hook_cost']),
+      allocatedParentCost: _toDouble(map['allocated_parent_cost']),
+      propagationDate: (propDate == null || propDate.isEmpty) ? null : propDate,
+      propagationBatchId: (propBatch == null || propBatch.isEmpty) ? null : propBatch,
       createdAt: (map['created_at'] ?? '').toString(),
       updatedAt: (map['updated_at'] ?? '').toString(),
       version: (map['version'] is int)
@@ -146,7 +184,7 @@ class Orchid {
     );
   }
 
-  // 19 cột (giữ nguyên 17 cột V1.2 ở đầu để tương thích ngược tuyệt đối với Google Sheets cũ)
+  // 24 cột (giữ nguyên 19 cột V1.4 ở đầu để tương thích ngược tuyệt đối với Google Sheets cũ)
   static const List<String> sheetHeaders = [
     'ma_cay',
     'ten_cay',
@@ -167,6 +205,11 @@ class Orchid {
     'is_deleted',
     'record_id',
     'parent_id',
+    'initial_pot_cost',
+    'initial_hook_cost',
+    'allocated_parent_cost',
+    'propagation_date',
+    'propagation_batch_id',
   ];
 
   List<Object> toSheetRow() {
@@ -190,6 +233,11 @@ class Orchid {
       isDeleted ? 'TRUE' : 'FALSE',
       recordId,
       parentId ?? '',
+      initialPotCost,
+      initialHookCost,
+      allocatedParentCost,
+      propagationDate ?? '',
+      propagationBatchId ?? '',
     ];
   }
 
@@ -219,6 +267,11 @@ class Orchid {
       version: int.tryParse(cell(15)) ?? 1,
       isDeleted: cell(16).toUpperCase() == 'TRUE',
       parentId: parent.isEmpty ? null : parent,
+      initialPotCost: double.tryParse(cell(19)) ?? 0,
+      initialHookCost: double.tryParse(cell(20)) ?? 0,
+      allocatedParentCost: double.tryParse(cell(21)) ?? 0,
+      propagationDate: cell(22).isEmpty ? null : cell(22),
+      propagationBatchId: cell(23).isEmpty ? null : cell(23),
     );
   }
 }

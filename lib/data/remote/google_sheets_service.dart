@@ -3,6 +3,13 @@ import '../../core/constants/app_constants.dart';
 import '../models/orchid.dart';
 import '../models/orchid_image.dart';
 import '../models/care_log.dart';
+import '../models/cost_transaction.dart';
+import '../models/propagation_batch.dart';
+import '../models/pump_config.dart';
+import '../models/electricity_daily_log.dart';
+import '../models/supply_item.dart';
+import '../models/supply_batch.dart';
+import '../models/supply_usage.dart';
 import 'google_auth_service.dart';
 
 class GoogleSheetsService {
@@ -18,7 +25,6 @@ class GoogleSheetsService {
     return sheets.SheetsApi(client);
   }
 
-  /// Đảm bảo 4 trang tính chuẩn và dòng tiêu đề luôn đầy đủ cột (tự động mở rộng cột mới khi nâng cấp)
   Future<void> ensureSchema(String spreadsheetId) async {
     final api = await _getSheetsApi();
     final spreadsheet = await api.spreadsheets.get(spreadsheetId);
@@ -31,6 +37,13 @@ class GoogleSheetsService {
       AppConstants.sheetImages,
       AppConstants.sheetCareLogs,
       AppConstants.sheetMetadata,
+      AppConstants.sheetCostTransactions,
+      AppConstants.sheetPropagationBatches,
+      AppConstants.sheetPumpConfigs,
+      AppConstants.sheetElectricityLogs,
+      AppConstants.sheetSupplyItems,
+      AppConstants.sheetSupplyBatches,
+      AppConstants.sheetSupplyUsages,
     ];
 
     final requests = <sheets.Request>[];
@@ -57,6 +70,13 @@ class GoogleSheetsService {
     await _ensureHeader(api, spreadsheetId, AppConstants.sheetImages, OrchidImage.sheetHeaders);
     await _ensureHeader(api, spreadsheetId, AppConstants.sheetCareLogs, CareLog.sheetHeaders);
     await _ensureHeader(api, spreadsheetId, AppConstants.sheetMetadata, ['meta_key', 'meta_value']);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetCostTransactions, CostTransaction.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetPropagationBatches, PropagationBatch.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetPumpConfigs, PumpConfig.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetElectricityLogs, ElectricityDailyLog.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetSupplyItems, SupplyItem.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetSupplyBatches, SupplyBatch.sheetHeaders);
+    await _ensureHeader(api, spreadsheetId, AppConstants.sheetSupplyUsages, SupplyUsage.sheetHeaders);
   }
 
   Future<void> _ensureHeader(
@@ -78,47 +98,105 @@ class GoogleSheetsService {
     }
   }
 
-  Future<Map<String, IndexedSheetRow<Orchid>>> fetchOrchids(String spreadsheetId) async {
+  Future<Map<String, IndexedSheetRow<T>>> _fetchGeneric<T>({
+    required String spreadsheetId,
+    required String sheetName,
+    required String endCol,
+    required T Function(List<Object?> row) fromRow,
+    required String Function(T item) getId,
+  }) async {
     final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetOrchids}!A2:S');
-    final map = <String, IndexedSheetRow<Orchid>>{};
+    final res = await api.spreadsheets.values.get(spreadsheetId, '$sheetName!A2:$endCol');
+    final map = <String, IndexedSheetRow<T>>{};
     final rows = res.values ?? [];
     for (int i = 0; i < rows.length; i++) {
       final row = rows[i];
       if (row.isEmpty || row[0].toString().trim().isEmpty) continue;
-      final orchid = Orchid.fromSheetRow(row);
-      map[orchid.recordId] = IndexedSheetRow(rowNumber: i + 2, data: orchid);
+      final item = fromRow(row);
+      map[getId(item)] = IndexedSheetRow(rowNumber: i + 2, data: item);
     }
     return map;
   }
 
-  Future<Map<String, IndexedSheetRow<OrchidImage>>> fetchImages(String spreadsheetId) async {
-    final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetImages}!A2:J');
-    final map = <String, IndexedSheetRow<OrchidImage>>{};
-    final rows = res.values ?? [];
-    for (int i = 0; i < rows.length; i++) {
-      final row = rows[i];
-      if (row.isEmpty || row[0].toString().trim().isEmpty) continue;
-      final img = OrchidImage.fromSheetRow(row);
-      map[img.imageId] = IndexedSheetRow(rowNumber: i + 2, data: img);
-    }
-    return map;
-  }
+  Future<Map<String, IndexedSheetRow<Orchid>>> fetchOrchids(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetOrchids,
+        endCol: 'X',
+        fromRow: Orchid.fromSheetRow,
+        getId: (o) => o.recordId,
+      );
 
-  Future<Map<String, IndexedSheetRow<CareLog>>> fetchCareLogs(String spreadsheetId) async {
-    final api = await _getSheetsApi();
-    final res = await api.spreadsheets.values.get(spreadsheetId, '${AppConstants.sheetCareLogs}!A2:J');
-    final map = <String, IndexedSheetRow<CareLog>>{};
-    final rows = res.values ?? [];
-    for (int i = 0; i < rows.length; i++) {
-      final row = rows[i];
-      if (row.isEmpty || row[0].toString().trim().isEmpty) continue;
-      final log = CareLog.fromSheetRow(row);
-      map[log.logId] = IndexedSheetRow(rowNumber: i + 2, data: log);
-    }
-    return map;
-  }
+  Future<Map<String, IndexedSheetRow<OrchidImage>>> fetchImages(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetImages,
+        endCol: 'J',
+        fromRow: OrchidImage.fromSheetRow,
+        getId: (i) => i.imageId,
+      );
+
+  Future<Map<String, IndexedSheetRow<CareLog>>> fetchCareLogs(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetCareLogs,
+        endCol: 'J',
+        fromRow: CareLog.fromSheetRow,
+        getId: (l) => l.logId,
+      );
+
+  Future<Map<String, IndexedSheetRow<CostTransaction>>> fetchCostTransactions(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetCostTransactions,
+        endCol: 'N',
+        fromRow: CostTransaction.fromSheetRow,
+        getId: (t) => t.txId,
+      );
+
+  Future<Map<String, IndexedSheetRow<PropagationBatch>>> fetchPropagationBatches(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetPropagationBatches,
+        endCol: 'K',
+        fromRow: PropagationBatch.fromSheetRow,
+        getId: (b) => b.batchId,
+      );
+
+  Future<Map<String, IndexedSheetRow<PumpConfig>>> fetchPumpConfigs(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetPumpConfigs,
+        endCol: 'K',
+        fromRow: PumpConfig.fromSheetRow,
+        getId: (c) => c.configId,
+      );
+
+  Future<Map<String, IndexedSheetRow<ElectricityDailyLog>>> fetchElectricityLogs(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetElectricityLogs,
+        endCol: 'L',
+        fromRow: ElectricityDailyLog.fromSheetRow,
+        getId: (l) => l.logId,
+      );
+
+  Future<Map<String, IndexedSheetRow<SupplyItem>>> fetchSupplyItems(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetSupplyItems,
+        endCol: 'L',
+        fromRow: SupplyItem.fromSheetRow,
+        getId: (s) => s.itemId,
+      );
+
+  Future<Map<String, IndexedSheetRow<SupplyBatch>>> fetchSupplyBatches(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetSupplyBatches,
+        endCol: 'O',
+        fromRow: SupplyBatch.fromSheetRow,
+        getId: (b) => b.batchId,
+      );
+
+  Future<Map<String, IndexedSheetRow<SupplyUsage>>> fetchSupplyUsages(String id) => _fetchGeneric(
+        spreadsheetId: id,
+        sheetName: AppConstants.sheetSupplyUsages,
+        endCol: 'P',
+        fromRow: SupplyUsage.fromSheetRow,
+        getId: (u) => u.usageId,
+      );
 
   Future<void> upsertRow({
     required String spreadsheetId,

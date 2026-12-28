@@ -10,6 +10,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/orchid.dart';
 import '../../data/models/orchid_image.dart';
 import '../../providers/app_provider.dart';
+import '../../services/cost_engine.dart';
 
 class _PendingImage {
   final File file;
@@ -37,6 +38,9 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
   late TextEditingController _maChauNumCtrl;
   late TextEditingController _nguonGocCtrl;
   late TextEditingController _giaMuaCtrl;
+  late TextEditingController _potCostCtrl;
+  late TextEditingController _hookCostCtrl;
+  late TextEditingController _propChildCountCtrl;
   late TextEditingController _mauHoaCtrl;
   late TextEditingController _viTriCtrl;
   late TextEditingController _ghiChuCtrl;
@@ -46,6 +50,8 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
   String _tinhTrang = AppConstants.orchidStatuses.first;
   String _selectedImageType = AppConstants.imageCategories.first;
   String? _selectedParentId;
+  bool _allocateFromParent = false;
+  String? _propagationDate;
 
   final List<_PendingImage> _pendingImages = [];
   bool _isSaving = false;
@@ -85,6 +91,14 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     _giaMuaCtrl = TextEditingController(
       text: o != null && o.giaMua > 0 ? o.giaMua.toStringAsFixed(0) : '',
     );
+    _potCostCtrl = TextEditingController(
+      text: o != null && o.initialPotCost > 0 ? o.initialPotCost.toStringAsFixed(0) : '',
+    );
+    _hookCostCtrl = TextEditingController(
+      text: o != null && o.initialHookCost > 0 ? o.initialHookCost.toStringAsFixed(0) : '',
+    );
+    _propChildCountCtrl = TextEditingController(text: '1');
+    _propagationDate = o?.propagationDate ?? AppFormatters.formatDateIso(DateTime.now());
     _mauHoaCtrl = TextEditingController(text: o?.mauHoa ?? '');
     _viTriCtrl = TextEditingController(text: o?.viTri ?? '');
     _ghiChuCtrl = TextEditingController(text: o?.ghiChu ?? '');
@@ -141,6 +155,9 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     _maChauNumCtrl.dispose();
     _nguonGocCtrl.dispose();
     _giaMuaCtrl.dispose();
+    _potCostCtrl.dispose();
+    _hookCostCtrl.dispose();
+    _propChildCountCtrl.dispose();
     _mauHoaCtrl.dispose();
     _viTriCtrl.dispose();
     _ghiChuCtrl.dispose();
@@ -438,6 +455,13 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         );
       }
 
+      final potCost = double.tryParse(_potCostCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+      final hookCost = double.tryParse(_hookCostCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
+      final buyCost = (_allocateFromParent && _selectedParentId != null)
+          ? 0.0
+          : (double.tryParse(_giaMuaCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0);
+      final propCount = int.tryParse(_propChildCountCtrl.text.trim()) ?? 1;
+
       final orchid = Orchid(
         recordId: recordId,
         maCay: maCay,
@@ -447,7 +471,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
             (newImages.isNotEmpty ? newImages.first.imageId : null),
         ngaySoHuu: _ngaySoHuu,
         nguonGoc: _nguonGocCtrl.text.trim(),
-        giaMua: double.tryParse(_giaMuaCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0,
+        giaMua: buyCost,
         mauHoa: _mauHoaCtrl.text.trim(),
         ngayNoHoa: _ngayNoHoa,
         viTri: _viTriCtrl.text.trim(),
@@ -455,12 +479,25 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         ghiChu: _ghiChuCtrl.text.trim(),
         qrCodeValue: qrValue,
         parentId: _selectedParentId,
+        initialPotCost: potCost,
+        initialHookCost: hookCost,
+        allocatedParentCost: widget.existingOrchid?.allocatedParentCost ?? 0,
+        propagationDate: (_allocateFromParent && _selectedParentId != null)
+            ? _propagationDate
+            : widget.existingOrchid?.propagationDate,
+        propagationBatchId: widget.existingOrchid?.propagationBatchId,
         createdAt: widget.existingOrchid?.createdAt ?? now,
         updatedAt: now,
         version: widget.existingOrchid?.version ?? 1,
       );
 
-      await provider.saveOrchid(orchid: orchid, newImages: newImages, isEdit: _isEdit);
+      await provider.saveOrchid(
+        orchid: orchid,
+        newImages: newImages,
+        isEdit: _isEdit,
+        allocateFromParent: !_isEdit && _allocateFromParent && _selectedParentId != null,
+        propagationChildCount: propCount < 1 ? 1 : propCount,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -812,6 +849,88 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
             ),
             const SizedBox(height: 12),
 
+            if (!_isEdit && parentOrchid != null) ...[
+              Card(
+                color: AppTheme.lightGreenSurface.withOpacity(0.6),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Tách cây con & phân bổ giá vốn từ cây mẹ',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        value: _allocateFromParent,
+                        onChanged: (v) => setState(() => _allocateFromParent = v),
+                      ),
+                      if (_allocateFromParent) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () async {
+                                  final init = DateTime.tryParse(_propagationDate ?? '') ?? DateTime.now();
+                                  final picked = await showDatePicker(
+                                    context: context,
+                                    initialDate: init,
+                                    firstDate: DateTime(2015),
+                                    lastDate: DateTime(2100),
+                                    locale: const Locale('vi', 'VN'),
+                                  );
+                                  if (picked != null) {
+                                    setState(() => _propagationDate = AppFormatters.formatDateIso(picked));
+                                  }
+                                },
+                                child: InputDecorator(
+                                  decoration: const InputDecoration(labelText: 'Ngày tách cây con'),
+                                  child: Text(AppFormatters.formatDateDisplay(_propagationDate)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _propChildCountCtrl,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                decoration: const InputDecoration(labelText: 'Số cây con đợt tách'),
+                                onChanged: (_) => setState(() {}),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Builder(
+                          builder: (_) {
+                            final parentRem = provider.remainingBaseCostForOrchid(parentOrchid.recordId);
+                            final cnt = int.tryParse(_propChildCountCtrl.text.trim()) ?? 1;
+                            final alloc = CostEngine.calculatePropagationAllocation(
+                              parentRemainingBefore: parentRem,
+                              childCount: cnt < 1 ? 1 : cnt,
+                            );
+                            return Text(
+                              'Vốn còn lại cây mẹ: ${AppFormatters.formatVnd(parentRem)} → '
+                              'Phân bổ cho cây con này: ${AppFormatters.formatVnd(alloc.allocatedPerChild)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.primaryGreen,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
             Row(
               children: [
                 Expanded(
@@ -824,8 +943,29 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _giaMuaCtrl,
+                    enabled: !(_allocateFromParent && parentOrchid != null),
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Giá mua (VNĐ)'),
+                    decoration: const InputDecoration(labelText: 'Tiền mua cây (VNĐ)'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _potCostCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Tiền chậu ban đầu (VNĐ)'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _hookCostCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Tiền móc treo ban đầu (VNĐ)'),
                   ),
                 ),
               ],

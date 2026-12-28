@@ -1,37 +1,28 @@
-# LST ORCHID MANAGER (V1.0)
+# LST ORCHID MANAGER (V2.0)
 
-Ứng dụng Android quản lý bộ sưu tập hoa lan cá nhân (Flutter + SQLite + Google Drive API + Google Sheets API + QR Code / Barcode + GitHub Actions).
+Ứng dụng Android quản lý bộ sưu tập hoa lan cá nhân toàn diện, tích hợp **Quản lý Chi phí & Giá vốn từng cây lan**, **Kho vật tư FIFO (Phân bón & Thuốc BVTV)**, **Phân bổ tiền điện máy bơm tự động**, **QR Code / Barcode Code 128** và **Đồng bộ hai chiều Google Drive / Google Sheets**.
 
-## Tính năng chính trong phiên bản V1.0
-- **Dashboard trực quan (tông Xanh lá - Trắng):** Thống kê tổng số cây, số giống, số chậu, cây đang có hoa, đang phát triển, chưa có ảnh; tìm kiếm nhanh và đồng bộ Drive ngay trên màn hình chính.
-- **Quản lý cây lan độc lập theo mã cây & mã chậu:** Tự động tạo mã cây `ORC-000001` bất biến, quản lý mã chậu (`CH-001`) độc lập, chụp ảnh hoặc chọn nhiều ảnh từ thư viện kèm nén ảnh tự động.
-- **Danh sách & Lưới ảnh:** Tìm kiếm theo mã cây / tên lan / mã chậu / vị trí; lọc theo tình trạng và màu hoa; sắp xếp theo ngày sở hữu, tên cây hoặc thời gian cập nhật.
-- **Chi tiết cây lan & Lịch sử chăm sóc:** Album ảnh zoom toàn màn hình, chọn ảnh đại diện, ghi nhận lịch sử tưới nước, bón phân, thay chậu, xử lý sâu bệnh, ra hoa.
-- **QR Code & Barcode Code 128:** Tự động tạo mã QR gọn nhẹ (chỉ chứa `ORC-XXXXXX`), xuất ảnh PNG, in tem nhãn theo nhiều kích thước (50x30mm, 60x40mm, 80x50mm, khổ A4), quét camera truy xuất tức thì.
-- **Offline-First & Đồng bộ 2 chiều Google Drive / Google Sheets:** Lưu dữ liệu cục bộ bằng SQLite, hàng đợi đồng bộ khi mất mạng, tự tạo thư mục `LST_ORCHID_MANAGER` trên Drive cá nhân, chống ghi đè dữ liệu mới và xuất file Excel (`.xlsx`) sao lưu.
+## Các tính năng nổi bật trong phiên bản V2.0 (`2.0.0+7`)
+- **Quản lý Chi phí ban đầu & Nhân giống cây mẹ – cây con:**
+  - Ghi nhận Tiền mua cây, Tiền chậu ban đầu, Tiền móc treo ban đầu (đơn vị VNĐ).
+  - Tách 1 hoặc nhiều cây con từ cây mẹ: tự động phân bổ đều giá vốn còn lại của cây mẹ theo công thức `Vốn còn lại / (1 + Số cây con)`, bảo toàn tuyệt đối tổng giá vốn, không thay đổi giá vốn cây con cũ và lưu lịch sử từng đợt nhân giống.
+- **Quản lý Chi phí điện máy bơm & Phân bổ hằng ngày:**
+  - Cấu hình công suất (W), số phút/ngày, đơn giá điện (VNĐ/kWh), ngày áp dụng theo từng phiên bản (không ảnh hưởng dữ liệu lịch sử).
+  - Tự động tính điện năng `W × phút / 60 / 1000 × đơn giá`, phân bổ đều cho các cây đang hoạt động và chống ghi trùng theo ngày + máy bơm.
+- **Kho Phân bón & Thuốc BVTV theo phương pháp FIFO:**
+  - Danh mục riêng cho Phân bón và Thuốc BVTV (bổ sung Hoạt chất, Quy cách, đơn vị `gram/ml/lít` không tự quy đổi).
+  - Nhập kho theo lô, cảnh báo vật tư sắp hết hạn (<=30 ngày) hoặc quá hạn, xuất kho FIFO trừ lô cũ nhất trước, hỗ trợ bón/phun 1 lần cho nhiều cây và ghi nhận chi phí riêng cho từng cây.
+- **Tab "Chi phí & Giá vốn" trong Chi tiết cây & Dashboard Tài chính toàn vườn:**
+  - Biểu đồ cơ cấu chi phí (Donut), biểu đồ chi phí theo tháng/năm (Bar), lọc theo khoảng thời gian & trạng thái cây, Top 10 cây giá vốn cao nhất, xuất Excel chi tiết và hủy giao dịch bằng **Giao dịch đảo (Reversal)** tự động hoàn kho FIFO.
+- **Cấu trúc Google Drive gọn gàng (2 thư mục con):**
+  - `LST_ORCHID_MANAGER/Database/` (Google Sheets `LST_Orchid_Database` gồm 11 trang tính + file Excel sao lưu + Conflict Log).
+  - `LST_ORCHID_MANAGER/Images/` (Hình ảnh cây lan phân theo từng mã cây).
 
-## Hướng dẫn đưa mã nguồn lên GitHub và tự động Build APK
-1. Tạo Repository mới trên GitHub với tên `LST-Orchid-Manager` (có thể chọn **Private**).
-2. Giải nén file `LST_Orchid_Manager_V1.0.zip` vào máy tính, mở CMD/PowerShell tại thư mục giải nén và chạy:
-   ```bash
-   git init
-   git branch -M main
-   git add .
-   git commit -m "Release V1.0: LST Orchid Manager"
-   git remote add origin https://github.com/<TEN_TAI_KHOAN_CUA_BAN>/LST-Orchid-Manager.git
-   git push -u origin main
-   ```
-3. Mở tab **Actions** trên GitHub Repository → chờ workflow **Build LST Orchid Manager APK** chạy xong (khoảng 3–5 phút).
-4. Bấm vào lượt chạy vừa hoàn tất → cuộn xuống mục **Artifacts** để tải về:
-   - `LST_Orchid_Manager_release` (chứa file `LST_Orchid_Manager.apk`)
-   - `LST_Orchid_Manager_debug` (chứa file `LST_Orchid_Manager_debug.apk`)
-5. Để tạo **GitHub Release** chính thức kèm file APK tải trực tiếp:
-   ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
-   ```
+## Nâng cấp an toàn từ V1.4 lên V2.0
+- SQLite tự động di trú từ phiên bản 2 lên 3, giữ nguyên 100% cây lan, ảnh, lịch sử chăm sóc và tự động chuyển `gia_mua` cũ thành giao dịch `INITIAL_PURCHASE` trong sổ cái `Cost_Transactions`.
+- Google Sheets tự động bổ sung 5 cột mới vào cuối trang `Orchids` và khởi tạo thêm 7 trang tính mới mà không ghi đè dữ liệu cũ.
 
-## Hướng dẫn cấu hình Google API & Keystore
-- Cấu hình Google Drive API & Google Sheets API: xem `docs/GOOGLE_CLOUD_SETUP.md`
-- Tạo Android OAuth Client ID (SHA-1): xem `docs/OAUTH_ANDROID_SETUP.md`
-- Tạo Keystore & GitHub Secrets ký bản Release: xem `docs/SIGNING_KEYSTORE_GUIDE.md`
+## Hướng dẫn cập nhật lên GitHub & Build APK
+1. Giải nén `LST_Orchid_Manager_V2.0.zip`, mở vào **bên trong** thư mục `LST-Orchid-Manager`.
+2. Trên GitHub Repository `LST-Orchid-Manager`, bấm **Add file** → **Upload files**, nhấn `Ctrl + A` kéo thả đè toàn bộ các tệp và thư mục lên nhánh `main` → bấm **Commit changes**.
+3. Mở tab **Actions** → chờ workflow **Build LST Orchid Manager APK** hoàn tất (3–5 phút) → tải Artifact `LST_Orchid_Manager_release` (chứa `LST_Orchid_Manager.apk`) cài đè trực tiếp lên điện thoại Android.

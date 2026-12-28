@@ -7,6 +7,8 @@ import '../../providers/app_provider.dart';
 import '../widgets/orchid_card.dart';
 import 'orchid_detail_screen.dart';
 import 'orchid_form_screen.dart';
+import 'finance_dashboard_screen.dart';
+import 'inventory_pump_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final ValueChanged<int> onNavigateTab;
@@ -194,6 +196,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onPressed: () => widget.onNavigateTab(3),
                     icon: const Icon(Icons.qr_code_scanner),
                     label: const Text('Quét QR Code'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF00796B),
+                      side: const BorderSide(color: Color(0xFF00796B)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const FinanceDashboardScreen()),
+                    ),
+                    icon: const Icon(Icons.account_balance_wallet_outlined, size: 19),
+                    label: const Text('Tài chính vườn'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFEF6C00),
+                      side: const BorderSide(color: Color(0xFFEF6C00)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const InventoryPumpScreen()),
+                    ),
+                    icon: const Icon(Icons.inventory_2_outlined, size: 19),
+                    label: const Text('Kho & Điện bơm'),
                   ),
                 ),
               ],
