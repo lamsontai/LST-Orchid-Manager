@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -51,6 +52,8 @@ class AppProvider extends ChangeNotifier {
 
   bool _isLoading = false;
   bool _isSyncing = false;
+  bool _syncRequestedWhileBusy = false;
+  Timer? _autoSyncTimer;
   String? _lastSyncAt;
   int _pendingSyncCount = 0;
   String? _lastSyncMessage;
@@ -60,6 +63,28 @@ class AppProvider extends ChangeNotifier {
     sheetsService = GoogleSheetsService(authService);
     syncService = SyncService(db, driveService, sheetsService, imageService);
     backupService = BackupService(db, driveService);
+  }
+
+  /// Tự động đồng bộ ngầm lên Google Drive sau mỗi thao tác thêm / sửa / xóa (debounce 2 giây)
+  /// Đảm bảo dữ liệu trên Google Drive luôn khớp với máy kể cả khi người dùng gỡ và cài lại app.
+  void _scheduleAutoSync() {
+    if (!isSignedIn) return;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(const Duration(seconds: 2), () async {
+      if (!isSignedIn) return;
+      if (_isSyncing) {
+        _syncRequestedWhileBusy = true;
+        return;
+      }
+      if (!await syncService.hasInternet()) return;
+      await syncWithGoogleDrive();
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoSyncTimer?.cancel();
+    super.dispose();
   }
 
   List<Orchid> get orchids => _orchids;
@@ -332,6 +357,9 @@ class AppProvider extends ChangeNotifier {
       await loadLocalData();
       await reconcileAllLinks();
       await runDailyElectricityCatchUp();
+      if (isSignedIn) {
+        _scheduleAutoSync();
+      }
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -543,6 +571,7 @@ class AppProvider extends ChangeNotifier {
 
     await loadLocalData();
     await reconcileAllLinks();
+    _scheduleAutoSync();
   }
 
   /// Tách nhanh nhiều cây con cùng 1 đợt từ cây mẹ (V2.1: giá vốn cây con = 0 đồng, không trừ vốn cây mẹ)
@@ -638,6 +667,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   // ================= CHI PHÍ PHÁT SINH (THAY CHẬU / THAY MÓC) =================
@@ -665,6 +695,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   /// Hủy giao dịch bằng cơ chế Giao dịch đảo (không xóa vật lý, tự hoàn kho FIFO nếu là vật tư)
@@ -746,6 +777,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   // ================= QUẢN LÝ ĐIỆN MÁY BƠM & PHÂN BỔ HẰNG NGÀY =================
@@ -774,6 +806,7 @@ class AppProvider extends ChangeNotifier {
     );
     await loadLocalData();
     await runDailyElectricityCatchUp();
+    _scheduleAutoSync();
   }
 
   /// Tự động tính & phân bổ chi phí điện đến CUỐI NGÀY HÔM TRƯỚC khi mở ứng dụng trong ngày.
@@ -938,6 +971,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    _scheduleAutoSync();
     return itemId;
   }
 
@@ -966,6 +1000,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   Future<void> importSupplyBatch({
@@ -999,6 +1034,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   /// Chỉnh sửa thông tin lô nhập kho (nếu chưa có lượt xuất kho thì cho phép sửa cả khối lượng & tổng thành tiền)
@@ -1049,6 +1085,7 @@ class AppProvider extends ChangeNotifier {
       );
     }
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   Future<void> voidSupplyBatch(SupplyBatch batch) async {
@@ -1071,6 +1108,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   /// Xuất kho FIFO cho 1 hoặc nhiều cây lan cụ thể
@@ -1153,6 +1191,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   /// Ghi nhận bón phân / phun thuốc BVTV cho CẢ VƯỜN tại 1 lần cụ thể.
@@ -1258,6 +1297,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    _scheduleAutoSync();
     return {
       'plantCount': plantCount,
       'totalCost': grandTotalCost,
@@ -1501,6 +1541,7 @@ class AppProvider extends ChangeNotifier {
     // 7. Đối soát & cập nhật lại toàn bộ PropagationBatch (cập nhật/xóa đợt tách trên chậu mẹ)
     await reconcileAllLinks();
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   Future<OrchidImage> addImageToOrchid({
@@ -1542,6 +1583,7 @@ class AppProvider extends ChangeNotifier {
 
     await db.upsertImage(img, enqueueSync: true, needsUpload: true);
     await loadLocalData();
+    _scheduleAutoSync();
     return img;
   }
 
@@ -1562,6 +1604,7 @@ class AppProvider extends ChangeNotifier {
       );
     }
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   /// Xóa ảnh và tự động cập nhật lại ảnh đại diện (avatar) của cây nếu ảnh bị xóa đang là ảnh đại diện
@@ -1587,6 +1630,7 @@ class AppProvider extends ChangeNotifier {
       }
     }
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   Future<List<CareLog>> getCareLogs(String orchidId) => db.getCareLogsByOrchid(orchidId);
@@ -1614,6 +1658,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   Future<void> deleteCareLog(CareLog log) async {
@@ -1623,6 +1668,7 @@ class AppProvider extends ChangeNotifier {
       enqueueSync: true,
     );
     await loadLocalData();
+    _scheduleAutoSync();
   }
 
   // ================= GOOGLE AUTH, SYNC & EXCEL =================
@@ -1630,6 +1676,9 @@ class AppProvider extends ChangeNotifier {
     try {
       final user = await authService.signIn();
       notifyListeners();
+      if (user != null) {
+        _scheduleAutoSync();
+      }
       return user != null;
     } catch (_) {
       return false;
@@ -1637,6 +1686,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> signOutGoogle() async {
+    _autoSyncTimer?.cancel();
     await authService.signOut();
     notifyListeners();
   }
@@ -1649,21 +1699,32 @@ class AppProvider extends ChangeNotifier {
       );
     }
     if (_isSyncing) {
+      _syncRequestedWhileBusy = true;
       return const SyncResult(success: false, message: 'Đang tiến hành đồng bộ...');
     }
 
     _isSyncing = true;
+    _syncRequestedWhileBusy = false;
     notifyListeners();
     try {
+      await reconcileAllLinks();
       await runDailyElectricityCatchUp();
       final result = await syncService.syncNow();
       _lastSyncMessage = result.message;
       await loadLocalData();
       await reconcileAllLinks();
+      // Nếu sau khi kéo dữ liệu từ Drive về mà đối soát có phát sinh điều chỉnh, tự lên lịch đồng bộ lại
+      if (_pendingSyncCount > 0 && result.success) {
+        _syncRequestedWhileBusy = true;
+      }
       return result;
     } finally {
       _isSyncing = false;
       notifyListeners();
+      if (_syncRequestedWhileBusy && isSignedIn) {
+        _syncRequestedWhileBusy = false;
+        _scheduleAutoSync();
+      }
     }
   }
 

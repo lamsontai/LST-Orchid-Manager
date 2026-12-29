@@ -101,6 +101,7 @@ class SyncService {
             sheetName: sheetName,
             rowValues: toSheetRow(local),
             existingRowNumber: remoteEntry.rowNumber,
+            allRowNumbers: remoteEntry.allRowNumbers,
           );
           stats.pushed++;
         } else if (rVer > lVer || (rVer == lVer && rTime.isAfter(lTime))) {
@@ -220,6 +221,7 @@ class SyncService {
               sheetName: AppConstants.sheetImages,
               rowValues: local.toSheetRow(),
               existingRowNumber: remoteEntry.rowNumber,
+            allRowNumbers: remoteEntry.allRowNumbers,
             );
             if (local.isDeleted && local.driveFileId != null && local.driveFileId!.isNotEmpty) {
               final refCount = await _db.countActiveReferencesToDriveFile(local.driveFileId!);

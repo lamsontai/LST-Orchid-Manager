@@ -113,7 +113,18 @@ class GoogleSheetsService {
       final row = rows[i];
       if (row.isEmpty || row[0].toString().trim().isEmpty) continue;
       final item = fromRow(row);
-      map[getId(item)] = IndexedSheetRow(rowNumber: i + 2, data: item);
+      final id = getId(item);
+      final rowNum = i + 2;
+      final existing = map[id];
+      if (existing == null) {
+        map[id] = IndexedSheetRow(rowNumber: rowNum, allRowNumbers: [rowNum], data: item);
+      } else {
+        map[id] = IndexedSheetRow(
+          rowNumber: rowNum,
+          allRowNumbers: [...existing.allRowNumbers, rowNum],
+          data: item,
+        );
+      }
     }
     return map;
   }
@@ -203,15 +214,22 @@ class GoogleSheetsService {
     required String sheetName,
     required List<Object> rowValues,
     int? existingRowNumber,
+    List<int>? allRowNumbers,
   }) async {
     final api = await _getSheetsApi();
-    if (existingRowNumber != null) {
-      await api.spreadsheets.values.update(
-        sheets.ValueRange(values: [rowValues]),
-        spreadsheetId,
-        '$sheetName!A$existingRowNumber',
-        valueInputOption: 'RAW',
-      );
+    final targetRows = (allRowNumbers != null && allRowNumbers.isNotEmpty)
+        ? allRowNumbers
+        : (existingRowNumber != null ? [existingRowNumber] : <int>[]);
+
+    if (targetRows.isNotEmpty) {
+      for (final rowNum in targetRows) {
+        await api.spreadsheets.values.update(
+          sheets.ValueRange(values: [rowValues]),
+          spreadsheetId,
+          '$sheetName!A$rowNum',
+          valueInputOption: 'RAW',
+        );
+      }
     } else {
       await api.spreadsheets.values.append(
         sheets.ValueRange(values: [rowValues]),
@@ -226,7 +244,12 @@ class GoogleSheetsService {
 
 class IndexedSheetRow<T> {
   final int rowNumber;
+  final List<int> allRowNumbers;
   final T data;
 
-  const IndexedSheetRow({required this.rowNumber, required this.data});
+  const IndexedSheetRow({
+    required this.rowNumber,
+    this.allRowNumbers = const [],
+    required this.data,
+  });
 }
