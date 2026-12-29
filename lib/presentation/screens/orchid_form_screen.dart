@@ -58,11 +58,6 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
 
   bool get _isEdit => widget.existingOrchid != null;
 
-  bool get _alreadyAllocatedFromParent =>
-      _isEdit &&
-      widget.existingOrchid?.propagationBatchId != null &&
-      widget.existingOrchid!.propagationBatchId!.isNotEmpty;
-
   /// Mã cây đầy đủ định dạng 3 tiền tố - 6 chữ số (VD: HDP-000001)
   String get _formattedMaCay =>
       CodeGenerator.formatOrchidCode(_prefixCtrl.text, _maCayNumCtrl.text);
@@ -106,6 +101,10 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
     _ngayNoHoa = o?.ngayNoHoa;
     _tinhTrang = o?.tinhTrang ?? AppConstants.orchidStatuses.first;
     _selectedParentId = o?.parentId;
+    _allocateFromParent = o != null &&
+        o.parentId != null &&
+        o.parentId!.isNotEmpty &&
+        (o.giaMua <= 0 || (o.propagationBatchId != null && o.propagationBatchId!.isNotEmpty));
     _propagationDate = o?.propagationDate ?? AppFormatters.formatDateIso(DateTime.now());
 
     if (!_isEdit) {
@@ -442,11 +441,9 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
           _allocateFromParent = false;
         } else {
           _selectedParentId = chosen;
-          // Tự động bật phân bổ giá vốn từ cây mẹ khi chọn cây mẹ (nếu chưa từng phân bổ)
-          if (!_alreadyAllocatedFromParent) {
-            _allocateFromParent = true;
-            _giaMuaCtrl.clear();
-          }
+          // Tự động bật chế độ cây con tách từ cây mẹ (giá vốn 0 đ)
+          _allocateFromParent = true;
+          _giaMuaCtrl.clear();
           // Gợi ý điền tên giống & màu hoa từ cây mẹ nếu đang trống
           final parent = provider.findOrchidById(chosen);
           if (parent != null) {
@@ -529,11 +526,13 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
 
       final potCost = double.tryParse(_potCostCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
       final hookCost = double.tryParse(_hookCostCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0;
-      final shouldAlloc = !_alreadyAllocatedFromParent && _allocateFromParent && _selectedParentId != null;
-      final buyCost = (shouldAlloc || _alreadyAllocatedFromParent)
+      final isChildFromParent = _allocateFromParent && _selectedParentId != null;
+      final buyCost = isChildFromParent
           ? 0.0
           : (double.tryParse(_giaMuaCtrl.text.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0);
       final propCount = int.tryParse(_propChildCountCtrl.text.trim()) ?? 1;
+      final sameParentAsBefore =
+          _isEdit && _selectedParentId != null && _selectedParentId == widget.existingOrchid?.parentId;
 
       final orchid = Orchid(
         recordId: recordId,
@@ -554,11 +553,11 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         parentId: _selectedParentId,
         initialPotCost: potCost,
         initialHookCost: hookCost,
-        allocatedParentCost: widget.existingOrchid?.allocatedParentCost ?? 0,
-        propagationDate: (_selectedParentId != null)
-            ? _propagationDate
-            : widget.existingOrchid?.propagationDate,
-        propagationBatchId: widget.existingOrchid?.propagationBatchId,
+        allocatedParentCost: 0,
+        propagationDate: isChildFromParent ? _propagationDate : null,
+        propagationBatchId: (isChildFromParent && sameParentAsBefore)
+            ? widget.existingOrchid?.propagationBatchId
+            : null,
         createdAt: widget.existingOrchid?.createdAt ?? now,
         updatedAt: now,
         version: widget.existingOrchid?.version ?? 1,
@@ -568,14 +567,14 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
         orchid: orchid,
         newImages: newImages,
         isEdit: _isEdit,
-        allocateFromParent: shouldAlloc,
+        allocateFromParent: isChildFromParent,
         propagationChildCount: propCount < 1 ? 1 : propCount,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            shouldAlloc
+            isChildFromParent
                 ? 'Đã lưu cây con $maCay ($maChau) (giá vốn gốc 0 đ)!'
                 : (_isEdit ? 'Đã cập nhật đầy đủ thông tin $maCay ($maChau)' : 'Đã thêm $maCay ($maChau)'),
           ),
@@ -924,39 +923,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (_alreadyAllocatedFromParent) ...[
-                        Text(
-                          'Đã phân bổ vốn từ cây mẹ: ${AppFormatters.formatVnd(widget.existingOrchid!.allocatedParentCost)}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                            color: AppTheme.primaryGreen,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        InkWell(
-                          onTap: () async {
-                            final init = DateTime.tryParse(_propagationDate ?? '') ?? DateTime.now();
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: init,
-                              firstDate: DateTime(2015),
-                              lastDate: DateTime(2100),
-                              locale: const Locale('vi', 'VN'),
-                            );
-                            if (picked != null) {
-                              setState(() => _propagationDate = AppFormatters.formatDateIso(picked));
-                            }
-                          },
-                          child: InputDecorator(
-                            decoration: const InputDecoration(
-                              labelText: 'Ngày tách cây con',
-                              suffixIcon: Icon(Icons.calendar_today, size: 18),
-                            ),
-                            child: Text(AppFormatters.formatDateDisplay(_propagationDate)),
-                          ),
-                        ),
-                      ] else ...[
+
                         SwitchListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
@@ -1021,7 +988,6 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                             ),
                           ),
                         ],
-                      ],
                     ],
                   ),
                 ),
@@ -1072,7 +1038,7 @@ class _OrchidFormScreenState extends State<OrchidFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _giaMuaCtrl,
-                    enabled: !(_allocateFromParent && parentOrchid != null) && !_alreadyAllocatedFromParent,
+                    enabled: !(_allocateFromParent && parentOrchid != null),
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(labelText: 'Tiền mua cây (VNĐ)'),
                   ),

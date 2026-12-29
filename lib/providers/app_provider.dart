@@ -266,8 +266,9 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
-  List<PropagationBatch> propagationHistoryForParent(String parentId) =>
-      _propagationBatches.where((b) => b.parentOrchidId == parentId && !b.isDeleted).toList();
+  List<PropagationBatch> propagationHistoryForParent(String parentId) => _propagationBatches
+      .where((b) => b.parentOrchidId == parentId && !b.isDeleted && b.childCount > 0)
+      .toList();
 
   List<SupplyItem> supplyItemsByCategory(String category) =>
       _supplyItems.where((i) => i.category == category && !i.isDeleted).toList();
@@ -317,6 +318,7 @@ class AppProvider extends ChangeNotifier {
     try {
       await authService.signInSilently();
       await loadLocalData();
+      await reconcileAllLinks();
       await runDailyElectricityCatchUp();
     } finally {
       _isLoading = false;
@@ -414,16 +416,16 @@ class AppProvider extends ChangeNotifier {
       version: isEdit ? orchid.version + 1 : 1,
     );
 
-    final isChildFromParent =
-        allocateFromParent && orchid.parentId != null && orchid.parentId!.isNotEmpty;
+    final hasParent = orchid.parentId != null && orchid.parentId!.isNotEmpty;
+    final isChildFromParent = allocateFromParent && hasParent;
+    final parentChanged = isEdit && previousOrchid != null && previousOrchid.parentId != orchid.parentId;
 
     if (isChildFromParent) {
-      // Quy tắc V2.1: Cây con tách từ cây mẹ có giá vốn gốc = 0 đồng, không khấu trừ giá vốn cây mẹ
       final parent = findOrchidById(orchid.parentId);
       final propDate = orchid.propagationDate ?? txDate;
-      String? batchId = toSave.propagationBatchId;
+      String? batchId = parentChanged ? null : toSave.propagationBatchId;
 
-      if (!isEdit && parent != null && (batchId == null || batchId.isEmpty)) {
+      if (parent != null && (batchId == null || batchId.isEmpty)) {
         batchId = _uuid.v4();
         final parentRemBefore = remainingBaseCostForOrchid(parent.recordId);
         final count = propagationChildCount < 1 ? 1 : propagationChildCount;
@@ -441,6 +443,20 @@ class AppProvider extends ChangeNotifier {
           ),
           enqueueSync: true,
         );
+      } else if (batchId != null && batchId.isNotEmpty && previousOrchid?.propagationDate != propDate) {
+        // Cập nhật lại ngày tách trên đợt nhân giống nếu đợt này chỉ có 1 cây con hoặc người dùng đổi ngày tách
+        final existingBatches = _propagationBatches.where((b) => b.batchId == batchId && !b.isDeleted).toList();
+        if (existingBatches.isNotEmpty) {
+          final b = existingBatches.first;
+          await db.upsertPropagationBatch(
+            b.copyWith(
+              propagationDate: propDate,
+              updatedAt: now,
+              version: b.version + 1,
+            ),
+            enqueueSync: true,
+          );
+        }
       }
 
       // Đảm bảo không có giao dịch mua ban đầu cho cây con tách từ cây mẹ
@@ -462,7 +478,13 @@ class AppProvider extends ChangeNotifier {
         propagationBatchId: batchId,
       );
     } else {
-      // Cây mua mới hoặc chỉnh sửa cây gốc: đồng bộ tiền mua cây ban đầu
+      // Không còn là cây con tách từ cây mẹ -> gỡ liên kết propagationBatchId
+      toSave = toSave.copyWith(
+        clearPropagationBatch: true,
+        clearPropagationDate: !hasParent,
+        allocatedParentCost: 0,
+      );
+
       await _syncInitialCostTx(
         txId: 'INIT_${toSave.recordId}',
         txDate: txDate,
@@ -475,7 +497,7 @@ class AppProvider extends ChangeNotifier {
       );
     }
 
-    // Đồng bộ tiền chậu ban đầu & tiền móc treo ban đầu (áp dụng cho cả cây mua mới và cây con)
+    // Đồng bộ tiền chậu ban đầu & tiền móc treo ban đầu
     await _syncInitialCostTx(
       txId: 'INITPOT_${toSave.recordId}',
       txDate: txDate,
@@ -508,6 +530,7 @@ class AppProvider extends ChangeNotifier {
     }
 
     await loadLocalData();
+    await reconcileAllLinks();
   }
 
   /// Tách nhanh nhiều cây con cùng 1 đợt từ cây mẹ (V2.1: giá vốn cây con = 0 đồng, không trừ vốn cây mẹ)
@@ -1213,14 +1236,140 @@ class AppProvider extends ChangeNotifier {
     };
   }
 
-  // ================= XÓA CÂY, ẢNH & LỊCH SỬ CHĂM SÓC =================
-  Future<void> deleteOrchid(String recordId) async {
-    await db.softDeleteOrchid(recordId);
-    final imgs = await db.getImagesByOrchid(recordId);
+  // ================= XÓA CÂY, ẢNH, LIÊN KẾT & ĐỐI SOÁT DỮ LIỆU =================
+
+  /// Rà soát & đồng bộ lại toàn bộ liên kết phả hệ (Cây mẹ - Cây con - Lịch sử đợt tách)
+  /// Tự động cập nhật số lượng cây con còn lại hoặc xóa mềm đợt tách nếu không còn cây con nào tồn tại
+  Future<void> reconcileAllLinks() async {
     final now = AppFormatters.nowUtcIso();
+    final activeOrchids = await db.getAllOrchids();
+    final activeOrchidById = {for (final o in activeOrchids) o.recordId: o};
+    bool changed = false;
+
+    // 1. Gỡ parentId mồ côi nếu cây mẹ đã bị xóa
+    for (final o in activeOrchids) {
+      if (o.parentId != null && o.parentId!.isNotEmpty && !activeOrchidById.containsKey(o.parentId)) {
+        await db.upsertOrchid(
+          o.copyWith(
+            clearParent: true,
+            clearPropagationBatch: true,
+            clearPropagationDate: true,
+            updatedAt: now,
+            version: o.version + 1,
+          ),
+          enqueueSync: true,
+        );
+        changed = true;
+      }
+    }
+
+    // Lấy lại danh sách cây sau khi dọn parentId mồ côi
+    final cleanOrchids = changed ? await db.getAllOrchids() : activeOrchids;
+    final cleanOrchidById = {for (final o in cleanOrchids) o.recordId: o};
+    final activeBatches = await db.getAllPropagationBatches();
+
+    // 2. Đối soát từng đợt tách cây con (PropagationBatch) với số cây con thực tế đang tồn tại
+    for (final batch in activeBatches) {
+      final parent = cleanOrchidById[batch.parentOrchidId];
+      if (parent == null) {
+        // Cây mẹ không còn tồn tại -> xóa mềm đợt tách
+        await db.upsertPropagationBatch(
+          batch.copyWith(isDeleted: true, childCount: 0, updatedAt: now, version: batch.version + 1),
+          enqueueSync: true,
+        );
+        changed = true;
+        continue;
+      }
+
+      final linkedChildrenCount = cleanOrchids
+          .where((o) => o.propagationBatchId == batch.batchId && o.parentId == batch.parentOrchidId)
+          .length;
+
+      if (linkedChildrenCount == 0) {
+        // Toàn bộ cây con của đợt tách này đã bị xóa hoặc gỡ khỏi cây mẹ -> xóa mềm đợt tách
+        await db.upsertPropagationBatch(
+          batch.copyWith(isDeleted: true, childCount: 0, updatedAt: now, version: batch.version + 1),
+          enqueueSync: true,
+        );
+        changed = true;
+      } else if (linkedChildrenCount != batch.childCount) {
+        // Một số cây con trong đợt tách đã bị xóa -> cập nhật lại đúng số lượng còn lại
+        await db.upsertPropagationBatch(
+          batch.copyWith(
+            childCount: linkedChildrenCount,
+            note: 'Tách $linkedChildrenCount cây con từ ${parent.maCay} (${parent.maChau})',
+            updatedAt: now,
+            version: batch.version + 1,
+          ),
+          enqueueSync: true,
+        );
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await loadLocalData();
+    }
+  }
+
+  /// Xóa cây lan và tự động cập nhật / dọn sạch toàn bộ dữ liệu liên kết:
+  /// Ảnh, Lịch sử chăm sóc, Sổ cái chi phí, Phiếu xuất vật tư, Cây con & Đợt tách trên cây mẹ
+  Future<void> deleteOrchid(String recordId) async {
+    final now = AppFormatters.nowUtcIso();
+
+    // 1. Xóa mềm hồ sơ cây lan
+    await db.softDeleteOrchid(recordId);
+
+    // 2. Xóa mềm toàn bộ ảnh thuộc cây
+    final imgs = await db.getImagesByOrchid(recordId);
     for (final img in imgs) {
       await db.upsertImage(img.copyWith(isDeleted: true, updatedAt: now), enqueueSync: true);
     }
+
+    // 3. Xóa mềm toàn bộ lịch sử chăm sóc thuộc cây
+    final logs = await db.getCareLogsByOrchid(recordId);
+    for (final log in logs) {
+      await db.upsertCareLog(
+        log.copyWith(isDeleted: true, updatedAt: now, version: log.version + 1),
+        enqueueSync: true,
+      );
+    }
+
+    // 4. Xóa mềm toàn bộ giao dịch giá vốn của cây (tránh còn tồn đọng trong Tài chính vườn & Excel)
+    final txs = _costTransactions.where((t) => t.orchidId == recordId && !t.isDeleted).toList();
+    for (final tx in txs) {
+      await db.upsertCostTransaction(
+        tx.copyWith(isDeleted: true, updatedAt: now, version: tx.version + 1),
+        enqueueSync: true,
+      );
+    }
+
+    // 5. Xóa mềm toàn bộ phiếu xuất vật tư gắn với cây
+    final usages = _supplyUsages.where((u) => u.orchidId == recordId && !u.isDeleted).toList();
+    for (final u in usages) {
+      await db.upsertSupplyUsage(
+        u.copyWith(isDeleted: true, updatedAt: now, version: u.version + 1),
+        enqueueSync: true,
+      );
+    }
+
+    // 6. Nếu cây bị xóa là cây mẹ của các cây khác -> gỡ liên kết cây mẹ trên các cây con
+    final childOrchids = _orchids.where((o) => o.parentId == recordId && !o.isDeleted).toList();
+    for (final child in childOrchids) {
+      await db.upsertOrchid(
+        child.copyWith(
+          clearParent: true,
+          clearPropagationBatch: true,
+          clearPropagationDate: true,
+          updatedAt: now,
+          version: child.version + 1,
+        ),
+        enqueueSync: true,
+      );
+    }
+
+    // 7. Đối soát & cập nhật lại toàn bộ PropagationBatch (cập nhật/xóa đợt tách trên chậu mẹ)
+    await reconcileAllLinks();
     await loadLocalData();
   }
 
@@ -1285,9 +1434,28 @@ class AppProvider extends ChangeNotifier {
     await loadLocalData();
   }
 
+  /// Xóa ảnh và tự động cập nhật lại ảnh đại diện (avatar) của cây nếu ảnh bị xóa đang là ảnh đại diện
   Future<void> deleteImage(OrchidImage img) async {
     final now = AppFormatters.nowUtcIso();
-    await db.upsertImage(img.copyWith(isDeleted: true, updatedAt: now), enqueueSync: true);
+    await db.upsertImage(img.copyWith(isDeleted: true, isAvatar: false, updatedAt: now), enqueueSync: true);
+
+    final orchid = await db.getOrchidById(img.orchidId);
+    if (orchid != null && (img.isAvatar || orchid.avatarImageId == img.imageId)) {
+      final remaining = await db.getImagesByOrchid(img.orchidId);
+      if (remaining.isNotEmpty) {
+        final nextAvatar = remaining.first;
+        await db.upsertImage(nextAvatar.copyWith(isAvatar: true, updatedAt: now), enqueueSync: true);
+        await db.upsertOrchid(
+          orchid.copyWith(avatarImageId: nextAvatar.imageId, updatedAt: now, version: orchid.version + 1),
+          enqueueSync: true,
+        );
+      } else {
+        await db.upsertOrchid(
+          orchid.copyWith(clearAvatar: true, updatedAt: now, version: orchid.version + 1),
+          enqueueSync: true,
+        );
+      }
+    }
     await loadLocalData();
   }
 
@@ -1361,6 +1529,7 @@ class AppProvider extends ChangeNotifier {
       final result = await syncService.syncNow();
       _lastSyncMessage = result.message;
       await loadLocalData();
+      await reconcileAllLinks();
       return result;
     } finally {
       _isSyncing = false;

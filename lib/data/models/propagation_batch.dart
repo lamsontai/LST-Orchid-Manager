@@ -25,6 +25,33 @@ class PropagationBatch {
     this.isDeleted = false,
   });
 
+
+  PropagationBatch copyWith({
+    String? parentOrchidId,
+    String? propagationDate,
+    int? childCount,
+    double? parentCostBefore,
+    double? allocatedPerPlant,
+    String? note,
+    String? updatedAt,
+    int? version,
+    bool? isDeleted,
+  }) {
+    return PropagationBatch(
+      batchId: batchId,
+      parentOrchidId: parentOrchidId ?? this.parentOrchidId,
+      propagationDate: propagationDate ?? this.propagationDate,
+      childCount: childCount ?? this.childCount,
+      parentCostBefore: parentCostBefore ?? this.parentCostBefore,
+      allocatedPerPlant: allocatedPerPlant ?? this.allocatedPerPlant,
+      note: note ?? this.note,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      version: version ?? this.version,
+      isDeleted: isDeleted ?? this.isDeleted,
+    );
+  }
+
   Map<String, dynamic> toMap() => {
         'batch_id': batchId,
         'parent_orchid_id': parentOrchidId,

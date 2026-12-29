@@ -775,10 +775,13 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
             IconButton(
               tooltip: 'Chỉnh sửa',
               icon: const Icon(Icons.edit),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => OrchidFormScreen(existingOrchid: orchid)),
-              ),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => OrchidFormScreen(existingOrchid: orchid)),
+                );
+                if (mounted) await _loadLogs();
+              },
             ),
             IconButton(tooltip: 'Xóa cây', icon: const Icon(Icons.delete_outline), onPressed: () => _confirmDelete(orchid)),
           ],

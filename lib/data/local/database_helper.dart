@@ -419,26 +419,46 @@ class DatabaseHelper {
 
 
   /// Đồng bộ lại cột ma_cay trên toàn bộ bảng con khi người dùng chỉnh sửa Mã cây của 1 hồ sơ
+  /// đồng thời đưa các bản ghi bị ảnh hưởng vào hàng đợi sync_queue để đồng bộ lên Google Drive
   Future<void> updateMaCayAcrossRelatedTables(String orchidId, String newMaCay) async {
     final db = await database;
     final now = AppFormatters.nowUtcIso();
     await db.transaction((txn) async {
+      final imgRows = await txn.query('orchid_images', columns: ['image_id'], where: 'orchid_id = ?', whereArgs: [orchidId]);
       await txn.rawUpdate(
         'UPDATE orchid_images SET ma_cay = ?, updated_at = ? WHERE orchid_id = ?',
         [newMaCay, now, orchidId],
       );
+      for (final r in imgRows) {
+        await _enqueueInTxn(txn, 'image', r['image_id'].toString(), 'UPSERT');
+      }
+
+      final logRows = await txn.query('care_logs', columns: ['log_id'], where: 'orchid_id = ?', whereArgs: [orchidId]);
       await txn.rawUpdate(
         'UPDATE care_logs SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
         [newMaCay, now, orchidId],
       );
+      for (final r in logRows) {
+        await _enqueueInTxn(txn, 'care_log', r['log_id'].toString(), 'UPSERT');
+      }
+
+      final txRows = await txn.query('cost_transactions', columns: ['tx_id'], where: 'orchid_id = ?', whereArgs: [orchidId]);
       await txn.rawUpdate(
         'UPDATE cost_transactions SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
         [newMaCay, now, orchidId],
       );
+      for (final r in txRows) {
+        await _enqueueInTxn(txn, 'cost_tx', r['tx_id'].toString(), 'UPSERT');
+      }
+
+      final usageRows = await txn.query('supply_usages', columns: ['usage_id'], where: 'orchid_id = ?', whereArgs: [orchidId]);
       await txn.rawUpdate(
         'UPDATE supply_usages SET ma_cay = ?, updated_at = ?, version = version + 1 WHERE orchid_id = ?',
         [newMaCay, now, orchidId],
       );
+      for (final r in usageRows) {
+        await _enqueueInTxn(txn, 'supply_usage', r['usage_id'].toString(), 'UPSERT');
+      }
     });
   }
 
