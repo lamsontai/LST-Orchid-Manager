@@ -1,6 +1,6 @@
 class AppConstants {
   static const String appName = 'LST ORCHID MANAGER';
-  static const String appVersion = 'V2.1.1';
+  static const String appVersion = 'V2.1.2';
   static const String galleryAlbumName = 'LST_Orchid_Manager';
 
   // Google Drive Structure: 1 thư mục gốc của App chứa đúng 2 thư mục con (Database & Images)

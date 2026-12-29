@@ -611,18 +611,25 @@ class _OrchidDetailScreenState extends State<OrchidDetailScreen> {
                 const Text('Chi tiết cơ cấu giá vốn', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 const Divider(),
                 _CostRow('1. Chi phí ban đầu', summary.initialTotal, pct(summary.initialTotal), isBold: true),
-                _CostRow('   • Tiền mua cây / Vốn từ cây mẹ', summary.purchaseOrParentCost, pct(summary.purchaseOrParentCost)),
+                _CostRow('   • Tiền mua cây ban đầu', summary.purchaseOrParentCost, pct(summary.purchaseOrParentCost)),
                 _CostRow('   • Tiền chậu ban đầu', summary.initialPotCost, pct(summary.initialPotCost)),
                 _CostRow('   • Tiền móc treo ban đầu', summary.initialHookCost, pct(summary.initialHookCost)),
                 const Divider(height: 16),
                 _CostRow('2. Chi phí điện lũy kế', summary.electricityCost, pct(summary.electricityCost), isBold: true),
                 if (summary.monthlyElectricity.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 14, top: 2, bottom: 4),
-                    child: Text(
-                      'Theo tháng gần nhất: ${summary.monthlyElectricity.entries.last.key} (${AppFormatters.formatVndDecimal(summary.monthlyElectricity.entries.last.value)})',
-                      style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                    ),
+                  Builder(
+                    builder: (_) {
+                      final sortedMonths = summary.monthlyElectricity.keys.toList()..sort();
+                      final latestMonth = sortedMonths.last;
+                      final latestVal = summary.monthlyElectricity[latestMonth] ?? 0;
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 14, top: 2, bottom: 4),
+                        child: Text(
+                          'Theo tháng gần nhất: $latestMonth (${AppFormatters.formatVndDecimal(latestVal)})',
+                          style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                        ),
+                      );
+                    },
                   ),
                 const Divider(height: 16),
                 _CostRow('3. Chi phí phát sinh', summary.incurredTotal, pct(summary.incurredTotal), isBold: true),

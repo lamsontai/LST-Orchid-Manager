@@ -230,8 +230,20 @@ class AppProvider extends ChangeNotifier {
     required String description,
     required String now,
   }) async {
-    final existingList = _costTransactions.where((t) => t.txId == txId).toList();
+    final allTxs = await db.getAllCostTransactions(includeDeleted: true);
+    final existingList = allTxs.where((t) => t.txId == txId).toList();
     final existing = existingList.isNotEmpty ? existingList.first : null;
+
+    // Dọn mọi giao dịch đảo cũ gắn với txId này để tránh triệt tiêu sai khi người dùng cập nhật lại giá
+    final oldReversals = allTxs
+        .where((t) => !t.isDeleted && t.txType == AppConstants.txReversal && t.refId == txId)
+        .toList();
+    for (final rev in oldReversals) {
+      await db.upsertCostTransaction(
+        rev.copyWith(isDeleted: true, updatedAt: now, version: rev.version + 1),
+        enqueueSync: true,
+      );
+    }
 
     if (amount > 0) {
       await db.upsertCostTransaction(
@@ -713,6 +725,23 @@ class AppProvider extends ChangeNotifier {
             enqueueSync: true,
           );
         }
+      }
+    }
+
+    // 4. Nếu hủy khoản chi phí ban đầu (Mua cây / Chậu ban đầu / Móc ban đầu) -> cập nhật tương ứng về 0 trên hồ sơ cây
+    if (tx.txType == AppConstants.txInitialPurchase ||
+        tx.txType == AppConstants.txInitialPot ||
+        tx.txType == AppConstants.txInitialHook) {
+      final orchid = await db.getOrchidById(tx.orchidId);
+      if (orchid != null && !orchid.isDeleted) {
+        final updated = orchid.copyWith(
+          giaMua: tx.txType == AppConstants.txInitialPurchase ? 0 : orchid.giaMua,
+          initialPotCost: tx.txType == AppConstants.txInitialPot ? 0 : orchid.initialPotCost,
+          initialHookCost: tx.txType == AppConstants.txInitialHook ? 0 : orchid.initialHookCost,
+          updatedAt: now,
+          version: orchid.version + 1,
+        );
+        await db.upsertOrchid(updated, enqueueSync: true);
       }
     }
 
@@ -1238,22 +1267,29 @@ class AppProvider extends ChangeNotifier {
 
   // ================= XÓA CÂY, ẢNH, LIÊN KẾT & ĐỐI SOÁT DỮ LIỆU =================
 
-  /// Rà soát & đồng bộ lại toàn bộ liên kết phả hệ (Cây mẹ - Cây con - Lịch sử đợt tách)
-  /// Tự động cập nhật số lượng cây con còn lại hoặc xóa mềm đợt tách nếu không còn cây con nào tồn tại
+  /// Rà soát & đồng bộ toàn diện tính toàn vẹn dữ liệu:
+  /// 1. Dọn liên kết cây mẹ mồ côi & đối soát lịch sử đợt tách (PropagationBatches)
+  /// 2. Dọn sạch các giao dịch phân bổ vốn mẹ-con cũ (V2.0) để đảm bảo giá mua ban đầu của cây mẹ luôn đúng 100%
+  /// 3. Dọn các bản ghi mồ côi (ảnh, lịch sử chăm sóc, chi phí, xuất vật tư) của các cây đã bị xóa
+  /// 4. Đối soát 3 khoản chi phí ban đầu (Tiền mua cây, Chậu ban đầu, Móc ban đầu) giữa hồ sơ cây và sổ cái chi phí
   Future<void> reconcileAllLinks() async {
     final now = AppFormatters.nowUtcIso();
     final activeOrchids = await db.getAllOrchids();
     final activeOrchidById = {for (final o in activeOrchids) o.recordId: o};
     bool changed = false;
 
-    // 1. Gỡ parentId mồ côi nếu cây mẹ đã bị xóa
+    // 1. Gỡ parentId mồ côi & đưa allocatedParentCost cũ về 0 (theo quy tắc V2.1+)
     for (final o in activeOrchids) {
-      if (o.parentId != null && o.parentId!.isNotEmpty && !activeOrchidById.containsKey(o.parentId)) {
+      final hasOrphanParent =
+          o.parentId != null && o.parentId!.isNotEmpty && !activeOrchidById.containsKey(o.parentId);
+      final hasLegacyAlloc = o.allocatedParentCost != 0;
+      if (hasOrphanParent || hasLegacyAlloc) {
         await db.upsertOrchid(
           o.copyWith(
-            clearParent: true,
-            clearPropagationBatch: true,
-            clearPropagationDate: true,
+            clearParent: hasOrphanParent,
+            clearPropagationBatch: hasOrphanParent,
+            clearPropagationDate: hasOrphanParent,
+            allocatedParentCost: 0,
             updatedAt: now,
             version: o.version + 1,
           ),
@@ -1263,16 +1299,14 @@ class AppProvider extends ChangeNotifier {
       }
     }
 
-    // Lấy lại danh sách cây sau khi dọn parentId mồ côi
     final cleanOrchids = changed ? await db.getAllOrchids() : activeOrchids;
     final cleanOrchidById = {for (final o in cleanOrchids) o.recordId: o};
     final activeBatches = await db.getAllPropagationBatches();
 
-    // 2. Đối soát từng đợt tách cây con (PropagationBatch) với số cây con thực tế đang tồn tại
+    // 2. Đối soát từng đợt tách cây con với số cây con thực tế đang tồn tại
     for (final batch in activeBatches) {
       final parent = cleanOrchidById[batch.parentOrchidId];
       if (parent == null) {
-        // Cây mẹ không còn tồn tại -> xóa mềm đợt tách
         await db.upsertPropagationBatch(
           batch.copyWith(isDeleted: true, childCount: 0, updatedAt: now, version: batch.version + 1),
           enqueueSync: true,
@@ -1286,17 +1320,16 @@ class AppProvider extends ChangeNotifier {
           .length;
 
       if (linkedChildrenCount == 0) {
-        // Toàn bộ cây con của đợt tách này đã bị xóa hoặc gỡ khỏi cây mẹ -> xóa mềm đợt tách
         await db.upsertPropagationBatch(
           batch.copyWith(isDeleted: true, childCount: 0, updatedAt: now, version: batch.version + 1),
           enqueueSync: true,
         );
         changed = true;
-      } else if (linkedChildrenCount != batch.childCount) {
-        // Một số cây con trong đợt tách đã bị xóa -> cập nhật lại đúng số lượng còn lại
+      } else if (linkedChildrenCount != batch.childCount || batch.allocatedPerPlant != 0) {
         await db.upsertPropagationBatch(
           batch.copyWith(
             childCount: linkedChildrenCount,
+            allocatedPerPlant: 0,
             note: 'Tách $linkedChildrenCount cây con từ ${parent.maCay} (${parent.maChau})',
             updatedAt: now,
             version: batch.version + 1,
@@ -1305,6 +1338,103 @@ class AppProvider extends ChangeNotifier {
         );
         changed = true;
       }
+    }
+
+    // 3. Dọn sạch các giao dịch phân bổ vốn mẹ-con cũ (V2.0) & các giao dịch mồ côi của cây đã bị xóa
+    final allTxs = await db.getAllCostTransactions();
+    final legacyParentTxIds = <String>{};
+    for (final tx in allTxs) {
+      if (tx.txType == AppConstants.txParentAllocOut || tx.txType == AppConstants.txParentAllocIn) {
+        legacyParentTxIds.add(tx.txId);
+      }
+    }
+
+    for (final tx in allTxs) {
+      final isOrphan = !cleanOrchidById.containsKey(tx.orchidId);
+      final isLegacyAlloc = tx.txType == AppConstants.txParentAllocOut ||
+          tx.txType == AppConstants.txParentAllocIn ||
+          (tx.txType == AppConstants.txReversal && tx.refId != null && legacyParentTxIds.contains(tx.refId));
+      if (isOrphan || isLegacyAlloc) {
+        await db.upsertCostTransaction(
+          tx.copyWith(isDeleted: true, updatedAt: now, version: tx.version + 1),
+          enqueueSync: true,
+        );
+        changed = true;
+      }
+    }
+
+    // Dọn ảnh, lịch sử chăm sóc & phiếu xuất vật tư mồ côi
+    final allImgs = await db.getAllImages();
+    for (final img in allImgs) {
+      if (!cleanOrchidById.containsKey(img.orchidId)) {
+        await db.upsertImage(img.copyWith(isDeleted: true, updatedAt: now), enqueueSync: true);
+        changed = true;
+      }
+    }
+    final allLogs = await db.getAllCareLogs();
+    for (final log in allLogs) {
+      if (!cleanOrchidById.containsKey(log.orchidId)) {
+        await db.upsertCareLog(
+          log.copyWith(isDeleted: true, updatedAt: now, version: log.version + 1),
+          enqueueSync: true,
+        );
+        changed = true;
+      }
+    }
+    final allUsages = await db.getAllSupplyUsages();
+    for (final u in allUsages) {
+      if (!cleanOrchidById.containsKey(u.orchidId)) {
+        await db.upsertSupplyUsage(
+          u.copyWith(isDeleted: true, updatedAt: now, version: u.version + 1),
+          enqueueSync: true,
+        );
+        changed = true;
+      }
+    }
+
+    // 4. Đối soát 3 khoản chi phí ban đầu (Mua cây, Chậu ban đầu, Móc ban đầu) khớp 100% giữa Hồ sơ & Sổ cái
+    final refreshedTxs = await db.getAllCostTransactions();
+    final txById = {for (final t in refreshedTxs) t.txId: t};
+
+    for (final o in cleanOrchids) {
+      final txDate = (o.ngaySoHuu != null && o.ngaySoHuu!.isNotEmpty)
+          ? o.ngaySoHuu!
+          : AppFormatters.formatDateIso(DateTime.now());
+
+      Future<void> ensureInit(String txId, String txType, double expectedAmount, String desc) async {
+        final existing = txById[txId];
+        if (expectedAmount > 0) {
+          if (existing == null || existing.isReversed || (existing.amount - expectedAmount).abs() > 0.01) {
+            await _syncInitialCostTx(
+              txId: txId,
+              txDate: txDate,
+              orchidId: o.recordId,
+              maCay: o.maCay,
+              txType: txType,
+              amount: expectedAmount,
+              description: desc,
+              now: now,
+            );
+            changed = true;
+          }
+        } else if (existing != null && !existing.isReversed && existing.amount > 0) {
+          await _syncInitialCostTx(
+            txId: txId,
+            txDate: txDate,
+            orchidId: o.recordId,
+            maCay: o.maCay,
+            txType: txType,
+            amount: 0,
+            description: desc,
+            now: now,
+          );
+          changed = true;
+        }
+      }
+
+      await ensureInit('INIT_${o.recordId}', AppConstants.txInitialPurchase, o.giaMua, 'Tiền mua cây ban đầu');
+      await ensureInit('INITPOT_${o.recordId}', AppConstants.txInitialPot, o.initialPotCost, 'Tiền chậu ban đầu');
+      await ensureInit('INITHOOK_${o.recordId}', AppConstants.txInitialHook, o.initialHookCost, 'Tiền móc treo ban đầu');
     }
 
     if (changed) {

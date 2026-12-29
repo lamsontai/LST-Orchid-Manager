@@ -76,18 +76,20 @@ class CostEngine {
     );
   }
 
-  /// Tính giá vốn gốc (mua/nhận phân bổ - đã chuyển sang con) còn lại của 1 cây từ sổ cái giao dịch.
+  /// Tính giá vốn mua gốc của 1 cây từ sổ cái giao dịch (V2.1+: không trừ phân bổ sang cây con).
   static double calculateRemainingBaseCost(Iterable<CostTransaction> orchidTransactions) {
+    final typeByTxId = <String, String>{};
+    for (final tx in orchidTransactions) {
+      if (!tx.isDeleted) typeByTxId[tx.txId] = tx.txType;
+    }
+
     double sum = 0;
     for (final tx in orchidTransactions) {
       if (tx.isDeleted) continue;
-      if (tx.txType == AppConstants.txInitialPurchase ||
-          tx.txType == AppConstants.txParentAllocIn ||
-          tx.txType == AppConstants.txParentAllocOut) {
-        sum += tx.amount;
-      } else if (tx.txType == AppConstants.txReversal &&
-          (tx.description.contains('INITIAL_PURCHASE') ||
-              tx.description.contains('PARENT_ALLOCATION'))) {
+      final effectiveType = (tx.txType == AppConstants.txReversal && tx.refId != null)
+          ? (typeByTxId[tx.refId!] ?? tx.txType)
+          : tx.txType;
+      if (effectiveType == AppConstants.txInitialPurchase) {
         sum += tx.amount;
       }
     }
@@ -204,10 +206,14 @@ class CostEngine {
           ? (typeByTxId[tx.refId!] ?? tx.txType)
           : tx.txType;
 
+      // Bỏ qua các giao dịch phân bổ vốn mẹ-con cũ (V2.0) theo quy tắc V2.1+: cây con tách từ mẹ = 0đ, không trừ vốn mẹ
+      if (effectiveType == AppConstants.txParentAllocIn ||
+          effectiveType == AppConstants.txParentAllocOut) {
+        continue;
+      }
+
       switch (effectiveType) {
         case AppConstants.txInitialPurchase:
-        case AppConstants.txParentAllocIn:
-        case AppConstants.txParentAllocOut:
           purchaseOrParent += tx.amount;
           break;
         case AppConstants.txInitialPot:

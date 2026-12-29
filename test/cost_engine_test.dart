@@ -15,6 +15,32 @@ void main() {
       expect(alloc.parentRemainingAfter, 1000000);
       expect(alloc.totalTransferredOut, 0);
     });
+    test('Bỏ qua giao dịch PARENT_ALLOCATION_OUT cũ (V2.0) để giữ nguyên 100% giá mua ban đầu của cây mẹ', () {
+      const initTx = CostTransaction(
+        txId: 'INIT_O1',
+        txDate: '2026-12-27',
+        orchidId: 'O1',
+        maCay: 'ORC-000001',
+        txType: AppConstants.txInitialPurchase,
+        amount: 5000,
+        createdAt: '2026-12-27T00:00:00Z',
+        updatedAt: '2026-12-27T00:00:00Z',
+      );
+      const legacyOut = CostTransaction(
+        txId: 'LEGACY_OUT',
+        txDate: '2026-12-27',
+        orchidId: 'O1',
+        maCay: 'ORC-000001',
+        txType: AppConstants.txParentAllocOut,
+        amount: -2500,
+        createdAt: '2026-12-27T01:00:00Z',
+        updatedAt: '2026-12-27T01:00:00Z',
+      );
+      final summary = CostEngine.summarizeTransactions([initTx, legacyOut]);
+      expect(summary.purchaseOrParentCost, 5000);
+      expect(summary.totalCost, 5000);
+      expect(CostEngine.calculateRemainingBaseCost([initTx, legacyOut]), 5000);
+    });
   });
 
   group('CostEngine V2.1 - Điện máy bơm', () {
