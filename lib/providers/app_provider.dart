@@ -373,10 +373,10 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ================= SINH MÃ CÂY / MÃ CHẬU =================
+  // ================= SINH MÃ CÂY / MÃ CHẬU (CHỈ TÍNH TRÊN DỮ LIỆU ĐANG TỒN TẠI) =================
   Future<int> generateNextOrchidNumber({String prefix = AppConstants.defaultOrchidPrefix}) async {
-    final all = await db.getAllOrchids(includeDeleted: true);
-    return CodeGenerator.generateNextOrchidNumber(all.map((o) => o.maCay), prefix: prefix);
+    final activeOrchids = await db.getAllOrchids(includeDeleted: false);
+    return CodeGenerator.generateNextOrchidNumber(activeOrchids.map((o) => o.maCay), prefix: prefix);
   }
 
   Future<String> generateNextOrchidCode({String prefix = AppConstants.defaultOrchidPrefix}) async {
@@ -385,10 +385,10 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<int> generateNextPotNumber({String? forMaCay}) async {
-    final all = await db.getAllOrchids(includeDeleted: true);
+    final activeOrchids = await db.getAllOrchids(includeDeleted: false);
     final codes = (forMaCay != null && forMaCay.trim().isNotEmpty)
-        ? all.where((o) => o.maCay.toUpperCase() == forMaCay.trim().toUpperCase()).map((o) => o.maChau)
-        : all.map((o) => o.maChau);
+        ? activeOrchids.where((o) => o.maCay.toUpperCase() == forMaCay.trim().toUpperCase()).map((o) => o.maChau)
+        : activeOrchids.map((o) => o.maChau);
     return CodeGenerator.generateNextPotNumber(codes);
   }
 
